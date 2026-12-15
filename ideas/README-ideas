@@ -53,5 +53,6 @@ IN THIS REPOSITORY
 
   lua.md      the official Lua, our base
   luajit.md   the JIT for Lua 5.1 that tam-moon should replace
+  luna.md     a JIT for Lua 5.1 to 5.5 in Rust
 
-  sources lists both clones.
+  sources lists all three clones.

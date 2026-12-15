@@ -4,3 +4,4 @@
 # Lines starting with # are comments. Add a project by adding a line.
 lua     https://github.com/lua/lua.git         ~/Code/lua     master  full
 luajit  https://luajit.org/git/luajit.git      ~/Code/luajit  v2.1    full
+luna    https://github.com/goliajp/luna.git    ~/Code/cf-jits/luna  develop  full
