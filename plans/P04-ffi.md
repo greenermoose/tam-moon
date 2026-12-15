@@ -28,11 +28,14 @@ These are settled. Do not redesign them.
    A `uint64_t` above the signed range appears negative. So
    `ffi.cast("int", x)`, `ffi.new("int64_t", x)` and other scalar types
    return a plain Lua number, converted to that type. LuaJIT returns boxed
-   values there.
+   values there. Fred agreed on 2026-12-15.
 2. **A NULL pointer is `nil`.** Scripts write `if p == nil`. In LuaJIT
    that compares with NULL. Lua 5.5 cannot make a userdata equal to `nil`,
    so every NULL pointer we would hand to Lua becomes `nil`, and `nil`
-   passed to C becomes NULL.
+   passed to C becomes NULL. Settled on 2026-12-15 after the research
+   below. Do not add a special NULL object. `ffi.NULL` and `ffi.nullptr`
+   need no code: a missing field is already `nil`, so `p == ffi.NULL`
+   works.
 3. **Everything else is a cdata:** a full userdata with a C type and the
    address of its storage. `type()` says "userdata".
 4. **No code is generated for calls.** `src/ffi/x64.h` has one function
@@ -47,6 +50,23 @@ These are settled. Do not redesign them.
 7. **When this plan is silent, do what LuaJIT does.** Run the case under
    `luajit` and match it. LuaJIT's manual is `doc/ext_ffi_semantics.html`
    in its source, listed in `ideas/sources`.
+
+## Why NULL is nil
+
+Other FFI libraries for standard Lua keep NULL as an object. There
+`p == nil` is always false, so each test must be rewritten to use
+`ffi.NULL` (luaffifb), `ffi.C.NULL` (luaffi) or `cffi.nullptr` (cffi-lua).
+A test that is missed lets NULL through silently. LuaJIT makes
+`p == nil` true but `if p then` true as well, a known trap. Python's
+`ctypes` uses `None` for NULL strings and `void *` pointers.
+
+A search of our scripts on 2026-12-15 found 56 places that keep a
+pointer returned by C. 52 test it with `== nil` or `~= nil` nearby, and
+none with a plain `if p then`. With `nil` they all keep working.
+
+What it costs: a NULL has no C type, and storing one in a Lua table
+leaves a hole. Scripts that keep pointers in a list must store `false`
+instead.
 
 ## Files
 
@@ -459,8 +479,8 @@ None added. `dlopen` is in libc.
 
 - A wrong type conversion corrupts memory silently. So everything goes
   through `tmf_push` and `tmf_store`, and sanitizers run each test.
-- NULL as `nil` changes scripts that test `if p then`: in LuaJIT a NULL
-  pointer counts as true. P06 looks for those.
+- NULL as `nil` leaves holes in lists of pointers, and makes `if p then`
+  false where LuaJIT says true. P06 looks for both.
 
 ## Open points
 

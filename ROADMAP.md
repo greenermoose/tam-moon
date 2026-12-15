@@ -30,6 +30,8 @@ scripts use one Lua version and run faster than under plain `lua`.
 
 - 2026-12-15: P04 to P06 are split into steps for another agent to
   implement. Claude reviews at the stops the plans name.
+- 2026-12-15: In the FFI, C integers are plain Lua numbers and a NULL
+  pointer is `nil`.
 
 ## Phases and milestones
 

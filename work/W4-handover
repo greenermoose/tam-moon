@@ -28,4 +28,5 @@ HANDOFF
 
   - Start with step 1 in plans/P04-ffi.md.
   - Decisions 1 and 2 there change what scripts see: C integers become
-    plain numbers, and NULL becomes nil. Fred has not seen them yet.
+    plain numbers, and NULL becomes nil. Fred agreed to the first and
+    asked for research on the second; the plan records the outcome.

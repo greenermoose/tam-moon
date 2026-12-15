@@ -26,6 +26,7 @@ changed. Scripts are ported in scratch copies only.
 | `f:close()` after `io.popen` returns `true` | the same three values |
 | `global` as a name | a keyword in some builds; rename it |
 | `if ptr then` for a NULL pointer is true | `nil`, so it is false |
+| a NULL pointer stored in a table keeps its place | the place is empty |
 | `type(x) == "cdata"` | `"userdata"` |
 
 Check a row with a one-line script in both runtimes before you rely on it.
