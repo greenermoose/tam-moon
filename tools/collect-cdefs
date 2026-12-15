@@ -4,7 +4,8 @@
 -- Usage:
 --   tam-moon tools/collect-cdefs [--out DIR] FOLDER...
 --
--- For each Lua file under a folder that loads ffi (it requires "ffi"),
+-- A Lua file is one named *.lua, or one whose "#!" line names a Lua
+-- interpreter. For each one under a folder that loads ffi (it requires "ffi"),
 -- take the text of each ffi.cdef call whose argument is a string
 -- literal, or literals joined by "..", and write one file per source
 -- into DIR (default: build/cdefs in this repository). The folders are
@@ -24,6 +25,7 @@ int closedir(void *dirp);
 int mkdir(const char *path, unsigned int mode);
 char *realpath(const char *path, char *resolved);
 void free(void *ptr);
+int access(const char *path, int mode);
 ]]
 
 local C = ffi.C
@@ -71,6 +73,26 @@ local function canon(path)
     return text
 end
 
+local function is_lua(path, name)
+    if name:sub(-4) == ".lua" then
+        return true
+    end
+    -- Opening a FIFO would block, and scripts with no suffix are
+    -- named without a dot.
+    if name:find(".", 1, true) or C.access(path, 1) ~= 0 then
+        return false
+    end
+    local f = io.open(path, "rb")
+    if f == nil then
+        return false
+    end
+    local head = f:read(256) or ""
+    f:close()
+    local line = head:match("^#![^\n]*")
+    return line ~= nil and
+        (line:find("lua", 1, true) or line:find("tam-moon", 1, true)) ~= nil
+end
+
 local function walk(path, seen_dirs, out)
     local key = canon(path)
     if seen_dirs[key] then
@@ -86,7 +108,7 @@ local function walk(path, seen_dirs, out)
             local child = path .. "/" .. name
             if is_dir(child) then
                 walk(child, seen_dirs, out)
-            elseif name:sub(-4) == ".lua" then
+            elseif is_lua(child, name) then
                 out[#out + 1] = child
             end
         end
@@ -237,7 +259,8 @@ local function require_ffi_at(tokens, i)
 end
 
 -- Literal string argument at token j: one literal, or literals
--- joined by "..". Returns the text, or nil when not a literal.
+-- joined by "..". Returns the text, or nil when any part of the
+-- expression is not a literal.
 local function literal_at(tokens, j)
     local parts = {}
     local k = j
@@ -247,7 +270,7 @@ local function literal_at(tokens, j)
         end
         parts[#parts + 1] = tokens[k].value
         k = k + 1
-        if tok(tokens, k, "punct", "..") and tok(tokens, k + 1, "str") then
+        if tok(tokens, k, "punct", "..") then
             k = k + 1
         else
             break

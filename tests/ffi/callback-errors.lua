@@ -54,6 +54,40 @@ end)
 local cok, cerr = coroutine.resume(co)
 print("yield", cok, found(cerr, "yield"))
 
+-- A type a callback cannot take or return is an error like any other,
+-- and later errors are still reported.
+ffi.cdef[[
+typedef int (*TakesLd)(long double);
+typedef long double (*GivesLd)(int);
+int tmf_apply_twice(int (*fn)(int), int x);
+]]
+for _, t in ipairs({"TakesLd", "GivesLd"}) do
+    local f = ffi.cast(t, function(x) return 1 end)
+    f = ffi.cast("int (*)(int)", ffi.cast("void *", f))
+    ok, err = pcall(lib.tmf_apply, f, 1)
+    print(t, ok, err)
+    ok, err = pcall(lib.tmf_apply, function(x) error("later", 0) end, 1)
+    print("later error", ok, err)
+end
+
+-- The first of two errors in one call wins; any value can be thrown.
+local calls = 0
+local thrown = {}
+ok, err = pcall(lib.tmf_apply_twice, function(x)
+    calls = calls + 1
+    error(calls == 1 and thrown or "second", 0)
+end, 1)
+print("first error wins", ok, err == thrown, calls)
+
+-- Callbacks nested without end stop with an error.
+local function deep(x) return lib.tmf_apply(deep, x) end
+ok, err = pcall(deep, 1)
+print("endless nesting", ok, found(tostring(err), "overflow"))
+print("after nesting", lib.tmf_apply(function(x) return x + 1 end, 41))
+
+-- A NULL pointer is nil, so a finalizer for one has nothing to do.
+print("gc of nil", ffi.gc(nil, print), (pcall(ffi.gc)))
+
 -- Slots run out: every cast made here is kept, and slots are not
 -- reused while this state lives.
 local keep = {}

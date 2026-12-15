@@ -56,10 +56,13 @@ typedef struct TmfState {
     TmfBlock *blocks;
     int err;               /* saved errno value, for ffi.errno */
     lua_State *running;    /* thread inside tmf_call, or NULL */
-    int calldepth;         /* tmf_call invocations now running */
-    int errref;            /* registry ref to the first pending
-                              callback error, or LUA_NOREF */
+    int pending;           /* callback error of the innermost
+                              tmf_call: one of the values below */
 } TmfState;
+
+#define TMF_NOERROR    0
+#define TMF_ERRORONTOP 1   /* on top of the running thread's stack */
+#define TMF_STACKERROR 2   /* there was no room for an error object */
 
 /* The per-state data, created on first use. */
 TmfState *tmf_state(lua_State *L);
@@ -132,13 +135,10 @@ int tmf_ffi_errno(lua_State *L);
 
 /*
 ** Storing a Lua function into a function pointer, and the callbacks
-** that call back into Lua (callback.c). tmf_raisepending raises the
-** first error a callback left behind, if any; tmf_freestate frees a
-** closing state's callback slots.
+** that call back into Lua (callback.c). tmf_freestate frees a closing
+** state's callback slots.
 */
-void tmf_storefunction(lua_State *L, const CType *t, void *addr, int idx,
-                       int cast);
-void tmf_raisepending(lua_State *L);
+void tmf_storefunction(lua_State *L, const CType *t, void *addr, int idx);
 void tmf_freestate(TmfState *st);
 int tmf_ffi_gc(lua_State *L);
 

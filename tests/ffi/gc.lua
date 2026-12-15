@@ -17,6 +17,7 @@ collectgarbage()
 print("log1", table.concat(log, ","))
 
 -- ffi.gc(cdata, nil) removes the finalizer.
+print("gc needs two arguments", (pcall(ffi.gc, ffi.new("int[1]"))))
 local b = ffi.new("int[1]", {9})
 ffi.gc(b, function(x) note("should not run") end)
 print("gc nil returns cdata", ffi.gc(b, nil) == b)

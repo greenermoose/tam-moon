@@ -132,6 +132,10 @@ CHECK_OPT = -O1 -g
 ifeq ($(CHECK),1)
 CPPFLAGS += -DLUA_USER_H='"ltests.h"'
 endif
+# Lua 5.5.1 itself breaks its stack assertion in this program, with the JIT
+# off too: luaL_argerror pushes two values before it checks for room. They
+# fit in the spare slots every Lua stack has. "make test" runs it.
+SAN_SKIP = $(SLOW) 1013_unpack_at_the_limit
 SAN = -fsanitize=address,undefined -fno-sanitize-recover=undefined
 
 sanitize:
@@ -144,7 +148,7 @@ _sanitize:
 	+@$(RUN_STAGE) "Build with sanitizers" $(MAKE) --no-print-directory B=build/san OPT="$(CHECK_OPT) -DLUAI_ASSERT" EXTRA="$(SAN)" binary
 	@$(RUN_STAGE) "Sanitizers, JIT always" sh tests/official.sh build/san/tam-moon always
 	+@$(RUN_STAGE) "Sanitizers, C calls and callbacks" sh -c '$(MAKE) --no-print-directory B=build/san OPT="$(CHECK_OPT)" EXTRA="$(SAN)" build/san/ffi/x64test && build/san/ffi/x64test'
-	@$(RUN_STAGE) "Sanitizers, compare JIT modes" env ASAN_OPTIONS=allocator_may_return_null=1:log_path=$(CURDIR)/build/san/asan SKIP=$(SLOW) sh tests/compare.sh build/san/tam-moon tests/programs tests/luna
+	@$(RUN_STAGE) "Sanitizers, compare JIT modes" env ASAN_OPTIONS=allocator_may_return_null=1:log_path=$(CURDIR)/build/san/asan SKIP="$(SAN_SKIP)" sh tests/compare.sh build/san/tam-moon tests/programs tests/luna
 	@$(RUN_STAGE) "FFI test library" $(MAKE) --no-print-directory build/ffi/testlib.so
 	@$(RUN_STAGE) "FFI with sanitizers" env TMF_TESTLIB=$(CURDIR)/build/ffi/testlib.so sh tests/ffi/run.sh build/san/tam-moon
 

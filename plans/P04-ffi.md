@@ -425,8 +425,9 @@ Callbacks (`callback.c` replaces its placeholder):
   function with `lua_pcall`. Store the result with `tmf_store`, also
   inside a protected call.
 - An error must not jump over the C frames in between. Keep the first
-  error, return 0 to C, and raise it when the outer `tmf_call` has
-  returned.
+  error, return 0 to C, and raise it when the `tmf_call` that reached the
+  callback has returned. (Review R4 made this exact: not the outermost
+  call, so that a `pcall` inside a callback works.)
 - A callback reached while no call of ours is running, such as a signal
   handler, uses the owning state's main thread. Say in `arch/ffi.md` that
   signal handlers written in Lua are unsafe.

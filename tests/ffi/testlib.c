@@ -161,6 +161,13 @@ double tmf_mixed_cb(double (*fn)(long, double, int, const char *,
     return fn(a, b, c, s, p);
 }
 
+/* Sets errno, calls back, and returns the errno it finds after. */
+int tmf_errno_cb(int (*fn)(int), int e) {
+    errno = e;
+    (void)fn(0);
+    return errno;
+}
+
 /* Sixteen callback arguments: LuaJIT accepts at most that many, and
 ** nine longs put three of them on the stack. */
 double tmf_big_cb(double (*fn)(long, long, long, long, long, long,

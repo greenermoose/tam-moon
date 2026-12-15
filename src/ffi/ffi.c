@@ -67,6 +67,10 @@ int tmf_callfun(lua_State *L, const CType *ft, void *fn, int first) {
         return luaL_error(L, "returning '%s' by value is not supported",
                           tn);
     }
+    if (rt != NULL && rt->kind == CT_FLOAT && rt->size > 8) {
+        /* It would come back in an x87 register we never pop. */
+        return luaL_error(L, "returning 'long double' is not supported");
+    }
     memset(&c, 0, sizeof c);
     memset(stack, 0, sizeof stack);
     for (i = 0; i < nf; i++) {
@@ -179,17 +183,25 @@ int tmf_callfun(lua_State *L, const CType *ft, void *fn, int first) {
     st = tmf_state(L);
     {
         lua_State *oldrunning = st->running;
+        int oldpending = st->pending;
+        int pending;
         st->running = L;
-        st->calldepth++;
+        st->pending = TMF_NOERROR;
         errno = st->err;
         tmf_call(&c);
         st->err = errno;
-        st->calldepth--;
+        pending = st->pending;
+        st->pending = oldpending;
         st->running = oldrunning;
-        /* A callback error is raised only here, when the outermost
-        ** call is done, never over the C frames in between. */
-        if (st->calldepth == 0) {
-            tmf_raisepending(L);
+        /* An error in a callback is raised here, when the C call that
+        ** reached the callback is done. If that call was itself made
+        ** in a callback, the error goes no further than the lua_pcall
+        ** there, so it never crosses the outer C frames. */
+        if (pending == TMF_ERRORONTOP) {
+            return lua_error(L);
+        }
+        if (pending == TMF_STACKERROR) {
+            return luaL_error(L, "stack overflow in callback");
         }
     }
     if (rt != NULL && rt->kind == CT_VOID) {

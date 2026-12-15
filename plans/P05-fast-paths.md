@@ -32,7 +32,7 @@ A mistake here gives wrong answers, not error messages. So:
 - Each addition must earn its place: if it does not gain at least 5% on
   the script or benchmark that motivated it, remove it and say so.
 
-## Step 7: measure real scripts (version 0.4.1)
+## Step 7: measure real scripts (version 0.4.2)
 
 Status: not started.
 
@@ -52,12 +52,12 @@ No optimizing in this step.
    `tam-moon -joff`: median of five runs, output to `/dev/null`.
 5. Profile with `perf record` and `perf report --sort symbol`. Symbols
    inside generated code show only addresses; give their sum.
-6. Write `reviews/R1-profiles.md`: the times, the ten largest symbols of
+6. Write `reviews/R5-profiles.md`: the times, the ten largest symbols of
    each script, and which step below would help.
 
 **Then stop. Claude reviews, and Fred chooses which steps below to do.**
 
-## Step 8: `pairs` and `ipairs` loops (version 0.4.2)
+## Step 8: `pairs` and `ipairs` loops (version 0.4.3)
 
 Status: not started. Only `tmj_helpers.c`.
 
@@ -81,7 +81,7 @@ key, and a hook set inside the loop.
 
 Add benchmarks `pairs` and `ipairs` to `tests/bench/bench.lua`.
 
-## Step 9: fields inherited through `__index` (version 0.4.3)
+## Step 9: fields inherited through `__index` (version 0.4.4)
 
 Status: not started. `tmj_helpers.c`, `tmj_x64.h` and `tmj_x64.dasc`.
 
@@ -98,12 +98,12 @@ Test: copy the methods part of `tests/programs/calls.lua` and read plain
 fields instead. Add `false` values, a value set to nil in the middle
 table, and `rawset` on the object.
 
-## Step 10: more library shortcuts (version 0.4.4)
+## Step 10: more library shortcuts (version 0.4.5)
 
 Status: not started. `tmj_helpers.c`, `tmj.c` and `tmj_int.h`.
 
 `fastcall` does `string.byte` and `math.floor`. Add only functions that
-`reviews/R1-profiles.md` shows near the top. Likely ones: `string.sub`
+`reviews/R5-profiles.md` shows near the top. Likely ones: `string.sub`
 with two integers, `string.char` with one, `type`, `select("#", ...)`,
 `rawget`, `math.min` and `math.max` with two numbers.
 
@@ -122,7 +122,7 @@ Status: not started.
 
 Update `arch/jit.md`, `README`, the results table in `work/WHATNOW` and
 `ROADMAP.md`. Repeat the measurements of step 7 and add them to
-`reviews/R1-profiles.md`.
+`reviews/R5-profiles.md`.
 
 **Then stop. Claude reviews before P06.**
 

@@ -5,8 +5,8 @@
 #   tests/compare.sh <binary> <file or directory> ...
 #
 # LIMIT is the most seconds one run may take; a run that takes longer
-# counts as a failure. JOBS programs run at once. SKIP names one program to
-# leave out.
+# counts as a failure, as does one that a signal ends. JOBS programs run at
+# once. SKIP names programs to leave out, separated by spaces.
 set -u
 
 # The same script, called by xargs below, handles one program.
@@ -23,6 +23,11 @@ if [ "$1" = --one ]; then
 		echo "exit $status" >>"$out/$name/$mode.txt"
 		if [ "$status" -eq 124 ]; then
 			echo "$name: out of time with the JIT $mode"
+			echo "$name" >>"$out/bad"
+		elif [ "$status" -ge 128 ]; then
+			# Crashing alike in every mode is still a crash.
+			echo "$name: killed by a signal with the JIT $mode"
+			tail -n 3 "$out/$name/$mode.txt"
 			echo "$name" >>"$out/bad"
 		fi
 	done
@@ -44,7 +49,11 @@ rm -rf "$out"
 mkdir -p "$out"
 : >"$out/bad"
 find "$@" -name '*.lua' -exec realpath {} + | sort >"$out/all"
-grep -v "/${SKIP:-none}.lua\$" "$out/all" >"$out/list"
+cp "$out/all" "$out/list"
+for name in ${SKIP:-}; do
+	grep -v "/$name.lua\$" "$out/list" >"$out/rest"
+	mv "$out/rest" "$out/list"
+done
 skipped=$(($(wc -l <"$out/all") - $(wc -l <"$out/list")))
 xargs -P "${JOBS:-$(nproc)}" -I '{}' \
 	sh "$here/compare.sh" --one "$bin" "$out" '{}' <"$out/list"

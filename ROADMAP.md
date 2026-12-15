@@ -3,7 +3,7 @@
 `tam-moon` is Lua 5.5 with a just-in-time compiler, so that Tamlinux
 scripts use one Lua version and run faster than under plain `lua`.
 
-- **Current version:** `0.4.0` (branch `dev`)
+- **Current version:** `0.4.1` (branch `dev`)
 - **Progress:** 4 of 6 phases done.
 - **Versioning:** each phase ends at a minor version; patch versions are
   fixes and steps inside a phase.

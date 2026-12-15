@@ -534,7 +534,7 @@ static void tmf_storeptr(lua_State *L, const CType *t, void *addr,
                 tmf_convert_error(L, idx, t);
                 return;
             }
-            tmf_storefunction(L, te, addr, idx, cast);
+            tmf_storefunction(L, te, addr, idx);
             return;
         }
         tmf_convert_error(L, idx, t);
@@ -1251,8 +1251,15 @@ static int tmf_cdata_gc(lua_State *L) {
 /* ffi.gc(cdata, f) keeps f in user value 2 and switches the cdata
 ** to the second metatable, which is the plain one plus __gc.
 ** ffi.gc(cdata, nil) removes f and switches back. Either way the
-** cdata itself is returned. */
+** cdata itself is returned. A NULL pointer is nil here, so nil comes
+** back unchanged: there is nothing to finalize. */
 int tmf_ffi_gc(lua_State *L) {
+    luaL_checkany(L, 1);
+    luaL_checkany(L, 2);
+    if (lua_isnil(L, 1)) {
+        lua_pushnil(L);
+        return 1;
+    }
     if (tmf_asdata(L, 1) == NULL) {
         return luaL_argerror(L, 1, "cdata expected");
     }

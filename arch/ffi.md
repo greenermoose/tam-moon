@@ -82,21 +82,27 @@ Storing a Lua function into a function pointer takes one of the 32
 callback slots in `src/ffi/x64.h`. The slot records the function's
 C type and anchors the function in the owning state's registry, so
 the C pointer stays callable after the Lua value that created it is
-gone. Slots belong to the process, not to a Lua state; each records
+gone. Storing the same function as the same type again gives the same
+slot. Slots belong to the process, not to a Lua state; each records
 its owning state, and a state's slots are freed when it closes. A
 slot is not reused while its state lives, so a state that makes
-more than 32 callbacks raises an error.
+more than 32 different callbacks raises an error.
 
 When C calls a callback, `tmf_callback` in `src/ffi/callback.c`
 finds the thread running our outermost C call, or the owning
-state's main thread when no call of ours is running. It reads the
-arguments by the declared types, runs the function with
-`lua_pcall`, and stores the result inside a protected call. An
-error in the callback, or in storing its result, is kept and raised
-when the outermost call has returned, so no error longjmps over
-the C frames in between; the callback returns 0 to C meanwhile.
-Structs by value and variadic callbacks are not supported. A
-callback may not yield.
+state's main thread when no call of ours is running. One
+`lua_pcall` covers everything that can raise an error: reading the
+arguments by the declared types, running the function and storing
+its result. So no error longjmps over the C frames in between; the
+callback returns 0 to C instead. The first error is kept and raised
+when the C call that reached the callback returns. When that call
+was itself made in a callback, a `pcall` there can catch the error,
+as in LuaJIT. With no call of ours running, the error becomes a Lua
+warning. Structs by value, `long double` and variadic callbacks are
+not supported. A callback may not yield.
+
+`ffi.errno` in a callback reads what C left there, and C gets back
+the `errno` that the callback's own calls left.
 
 Signal handlers written in Lua are unsafe. A handler can be
 reached at a moment when no call of ours is running and the owning
@@ -107,7 +113,8 @@ corrupt the state. Do not install one.
 
 `ffi.gc(cdata, f)` keeps `f` in user value 2 and switches the
 cdata to a second metatable that is the plain cdata metatable plus
-`__gc`; `ffi.gc(cdata, nil)` removes it. Everything that tests
+`__gc`; `ffi.gc(cdata, nil)` removes it. `ffi.gc(nil, f)` returns
+nil, since nil is a NULL pointer and has nothing to finalize. Everything that tests
 whether a value is a cdata accepts both metatables. An error in a
 finalizer is reported as a Lua warning, as for other objects.
 
@@ -124,6 +131,8 @@ finalizer is reported as a Lua warning, as for other objects.
 | Structs by value | Error: not supported | Pass a pointer to `ffi.new` storage |
 | Bit-fields | Error: not supported | Explicit masks and shifts |
 | Undeclared variadic integers | Passed as 64-bit | `ffi.cast` to the callee's type |
+| `ffi.gc(p, f)` for NULL `p` calls `f` later | Returns `nil`; `f` is never called | Nothing |
+| `cb:free()` and `cb:set()` on a callback | Error: not supported | Keep the callback |
 | More than 32 Lua callbacks in one state | Error: slots run out | Reuse one function value |
 
 ## Testing
@@ -138,6 +147,7 @@ Lua sources, for checking real declarations against LuaJIT:
 
     build/tam-moon tools/collect-cdefs ../tam-stem ../libtam
 
-It only reads the folders given. It writes one file per source
+It takes `*.lua` files and scripts whose `#!` line names a Lua
+interpreter. It only reads the folders given. It writes one file per source
 that has literal cdefs, into `build/cdefs/`; collected texts are
 build output and are not committed.

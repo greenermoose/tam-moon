@@ -60,7 +60,7 @@ each Lua file without running it, and list those that fail to compile.
 
 Status: not started.
 
-`reviews/R2-migration.md`, at most two pages, for Fred:
+`reviews/R6-migration.md`, at most two pages, for Fred:
 
 - the times, in one table, and what a person would notice;
 - what worked without changes and what needed edits;

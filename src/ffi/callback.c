@@ -1,23 +1,24 @@
 /*
-** Calls from C into Lua, in both directions. Storing a Lua function
-** into a function pointer takes one of the 32 callback slots from
-** x64.h, records the function's type there and anchors the function
-** in the owning state's registry, so the C pointer stays callable.
-** A slot is never reused while its state lives: C may keep the
-** pointer after the Lua value that created it is gone, and an
-** implicitly made slot (one made without a cast) is never freed at
-** all short of the state closing. Slots belong to the process;
-** each records its owning state, and a state's slots are freed
-** when the state closes.
+** Calls from C into Lua. Storing a Lua function into a function
+** pointer takes one of the 32 callback slots from x64.h, records the
+** function's type there and anchors the function in the owning
+** state's registry, so the C pointer stays callable. A slot is never
+** freed while its state lives, because C may keep the pointer after
+** the Lua value that created it is gone; storing the same function
+** as the same type again gives the same slot. Slots belong to the
+** process; each records its owning state, and a state's slots are
+** freed when the state closes.
 **
-** tmf_callback runs the Lua function under lua_pcall, so an error
-** cannot longjmp over the C frames between here and Lua. The first
-** error is kept in the registry and raised by tmf_callfun when the
-** outermost tmf_call has returned (see ffi.c); the callback itself
-** returns 0 to C. A callback reached with no call of ours running
-** uses its owning state's main thread.
+** tmf_callback does everything that can raise an error inside one
+** lua_pcall, so no error longjmps over the C frames between here and
+** Lua. The first error of a C call stays on the stack of the thread
+** that made the call, marked by st->pending, and tmf_callfun raises
+** it when that call returns (see ffi.c); the callback itself returns
+** 0 to C. A callback reached with no call of ours running uses its
+** owning state's main thread, and its error becomes a Lua warning.
 */
 
+#include <errno.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -31,7 +32,6 @@ typedef struct TmfSlot {
     lua_State *mainth;     /* the owning state's main thread */
     const CType *type;     /* the function type */
     int ref;               /* registry ref to the Lua function */
-    int implicit;          /* made without a cast */
 } TmfSlot;
 
 static TmfSlot tmf_slots[TMF_NCALLBACKS];
@@ -45,162 +45,103 @@ static lua_State *tmf_mainth(lua_State *L) {
     return mainth;
 }
 
-/* Keeps the error object on top of L's stack as the pending error,
-** unless one is already pending; the first error wins. */
-static void tmf_saveerror(lua_State *L, TmfState *st) {
-    if (st->errref == LUA_NOREF) {
-        st->errref = luaL_ref(L, LUA_REGISTRYINDEX);
-    }
-    else {
-        lua_pop(L, 1);
-    }
-}
-
-static void tmf_seterror(lua_State *L, TmfState *st, const char *msg) {
-    lua_pushstring(L, msg);
-    tmf_saveerror(L, st);
-}
-
-void tmf_raisepending(lua_State *L) {
-    TmfState *st = tmf_state(L);
-    int ref;
-    if (st->errref == LUA_NOREF) {
-        return;
-    }
-    ref = st->errref;
-    st->errref = LUA_NOREF;
-    lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
-    luaL_unref(L, LUA_REGISTRYINDEX, ref);
-    lua_error(L);
-}
-
 void tmf_freestate(TmfState *st) {
     int i;
     for (i = 0; i < TMF_NCALLBACKS; i++) {
         if (tmf_slots[i].state == st) {
-            tmf_slots[i].state = NULL;
-            tmf_slots[i].mainth = NULL;
-            tmf_slots[i].type = NULL;
-            tmf_slots[i].ref = LUA_NOREF;
-            tmf_slots[i].implicit = 0;
+            memset(&tmf_slots[i], 0, sizeof tmf_slots[i]);
         }
     }
 }
 
-void tmf_storefunction(lua_State *L, const CType *t, void *addr, int idx,
-                       int cast) {
-    int i;
+void tmf_storefunction(lua_State *L, const CType *t, void *addr, int idx) {
+    TmfState *st = tmf_state(L);
+    lua_State *mainth = tmf_mainth(L);
     TmfSlot *slot = NULL;
     void *p;
+    int i, ref;
+    idx = lua_absindex(L, idx);
     for (i = 0; i < TMF_NCALLBACKS; i++) {
-        if (tmf_slots[i].state == NULL) {
-            slot = &tmf_slots[i];
-            break;
+        TmfSlot *s = &tmf_slots[i];
+        if (s->state == NULL) {
+            if (slot == NULL) {
+                slot = s;
+            }
+        }
+        else if (s->state == st && tmf_sametype(s->type, t)) {
+            int same;
+            lua_rawgeti(L, LUA_REGISTRYINDEX, s->ref);
+            same = lua_rawequal(L, -1, idx);
+            lua_pop(L, 1);
+            if (same) {
+                p = tmf_callbackaddr(i);
+                memcpy(addr, &p, sizeof p);
+                return;
+            }
         }
     }
     if (slot == NULL) {
         luaL_error(L, "too many callbacks");
+        return;
     }
-    /* Take the slot before anchoring the function: luaL_ref can
-    ** raise, and a taken slot with no ref is inert, while a leaked
-    ** function would be anchored by nothing. */
-    slot->state = tmf_state(L);
-    slot->mainth = tmf_mainth(L);
-    slot->type = t;
-    slot->ref = LUA_NOREF;
-    slot->implicit = !cast;
+    /* luaL_ref can raise, so the slot is taken only after it. */
     lua_pushvalue(L, idx);
-    slot->ref = luaL_ref(L, LUA_REGISTRYINDEX);
-    p = tmf_callbackaddr(slot - tmf_slots);
+    ref = luaL_ref(L, LUA_REGISTRYINDEX);
+    slot->state = st;
+    slot->mainth = mainth;
+    slot->type = t;
+    slot->ref = ref;
+    p = tmf_callbackaddr((int)(slot - tmf_slots));
     memcpy(addr, &p, sizeof p);
 }
 
-/* Storing the callback result, done inside a protected call so a
-** conversion error is kept like any other callback error. */
-typedef struct TmfResult {
-    const CType *type;
-    uint64_t slot;
-} TmfResult;
+typedef struct TmfRun {
+    const TmfSlot *slot;
+    const TmfCallbackFrame *frame;
+    uint64_t result;
+    int isfloat;           /* the result belongs in xmm0 */
+} TmfRun;
 
-static int tmf_storeresult(lua_State *L) {
-    TmfResult *r = lua_touserdata(L, lua_upvalueindex(1));
-    tmf_store(L, r->type, &r->slot, 1, 0);
-    return 0;
+/* Raises an error for a type a callback cannot take or return. */
+static void tmf_checktype(lua_State *L, const CType *t, const char *what) {
+    char tn[160];
+    if (t->kind == CT_STRUCT || t->kind == CT_UNION ||
+        t->kind == CT_ARRAY) {
+        tmf_typename(tn, sizeof tn, t);
+        luaL_error(L, "%s '%s' by value is not supported", what, tn);
+    }
+    if (t->kind == CT_FLOAT && t->size > 8) {
+        tmf_typename(tn, sizeof tn, t);
+        luaL_error(L, "%s '%s' is not supported", what, tn);
+    }
 }
 
-void tmf_callback(int slot, TmfCallbackFrame *frame) {
-    TmfSlot *s;
-    TmfState *st;
-    const CType *ft;
-    const CType *rt;
-    lua_State *L;
-    int nf, ngpr = 0, nfpr = 0, nstack = 0;
-    int i, status;
-    TmfResult r;
-
-    frame->rax = 0;
-    frame->xmm0 = 0;
-    if (slot < 0 || slot >= TMF_NCALLBACKS) {
-        return;
-    }
-    s = &tmf_slots[slot];
-    if (s->state == NULL) {
-        return;
-    }
-    st = s->state;
-    ft = tmf_base(s->type);
-    /* Run on the thread inside our call when there is one and it
-    ** belongs to this state; otherwise on the main thread. */
-    L = s->mainth;
-    if (st->running != NULL && tmf_mainth(st->running) == s->mainth) {
-        L = st->running;
-    }
-    if (ft == NULL || ft->kind != CT_FUNC) {
-        tmf_seterror(L, st, "callback has no function type");
-        return;
-    }
+/* The body of a callback, run by lua_pcall with a TmfRun. */
+static int tmf_runcallback(lua_State *L) {
+    TmfRun *r = lua_touserdata(L, 1);
+    const TmfCallbackFrame *frame = r->frame;
+    const CType *ft = tmf_base(r->slot->type);
+    const CType *rt = tmf_base(ft->elem);
+    int nf = ft->nfields;
+    int ngpr = 0, nfpr = 0, nstack = 0;
+    int i;
     if (ft->isvararg) {
-        tmf_seterror(L, st, "variadic callbacks are not supported");
-        return;
+        return luaL_error(L, "variadic callbacks are not supported");
     }
-    rt = tmf_base(ft->elem);
-    if (rt != NULL && (rt->kind == CT_STRUCT || rt->kind == CT_UNION ||
-                       rt->kind == CT_ARRAY)) {
-        char tn[160];
-        tmf_typename(tn, sizeof tn, rt);
-        lua_pushfstring(L, "returning '%s' by value is not supported", tn);
-        tmf_saveerror(L, st);
-        return;
+    if (rt != NULL) {
+        tmf_checktype(L, rt, "returning");
     }
-    nf = ft->nfields;
     for (i = 0; i < nf; i++) {
-        const CType *pt = tmf_base(ft->fields[i].type);
-        if (pt->kind == CT_STRUCT || pt->kind == CT_UNION ||
-            pt->kind == CT_ARRAY) {
-            char tn[160];
-            tmf_typename(tn, sizeof tn, pt);
-            lua_pushfstring(L, "passing '%s' by value is not "
-                               "supported", tn);
-            tmf_saveerror(L, st);
-            return;
-        }
+        tmf_checktype(L, tmf_base(ft->fields[i].type), "passing");
     }
-    if (!lua_checkstack(L, nf + 2)) {
-        tmf_seterror(L, st, "stack overflow in callback");
-        return;
-    }
-    lua_rawgeti(L, LUA_REGISTRYINDEX, s->ref);
-    if (lua_isnil(L, -1)) {
-        lua_pop(L, 1);
-        tmf_seterror(L, st, "callback function is gone");
-        return;
-    }
+    luaL_checkstack(L, nf + LUA_MINSTACK, "too many callback arguments");
+    lua_rawgeti(L, LUA_REGISTRYINDEX, r->slot->ref);
     /* Arguments arrive by the same rules tmf_callfun places them:
     ** integers and pointers in gpr[0..5], floats in fpr[0..7], the
     ** rest on the stack in order. */
     for (i = 0; i < nf; i++) {
         const CType *pt = ft->fields[i].type;
-        uint64_t v = 0;
+        uint64_t v;
         if (tmf_base(pt)->kind == CT_FLOAT) {
             v = nfpr < 8 ? frame->fpr[nfpr++] : frame->stack[nstack++];
         }
@@ -209,29 +150,74 @@ void tmf_callback(int slot, TmfCallbackFrame *frame) {
         }
         tmf_push(L, pt, &v, 0);
     }
-    status = lua_pcall(L, nf, 1, 0);
-    if (status != LUA_OK) {
-        tmf_saveerror(L, st);
+    lua_call(L, nf, 1);
+    if (rt != NULL && rt->kind != CT_VOID) {
+        uint64_t v = 0;
+        tmf_store(L, rt, &v, lua_gettop(L), 0);
+        r->result = v;
+        r->isfloat = rt->kind == CT_FLOAT;
+    }
+    return 0;
+}
+
+/* Reports the error on top of the stack when no call can raise it. */
+static void tmf_warnerror(lua_State *L) {
+    const char *msg = lua_type(L, -1) == LUA_TSTRING ?
+                      lua_tostring(L, -1) : "(error object is not a string)";
+    lua_warning(L, "ERROR in callback: ", 1);
+    lua_warning(L, msg, 0);
+}
+
+void tmf_callback(int slot, TmfCallbackFrame *frame) {
+    int err = errno;
+    TmfSlot *s;
+    TmfState *st;
+    lua_State *L;
+    TmfRun r;
+
+    frame->rax = 0;
+    frame->xmm0 = 0;
+    if (slot < 0 || slot >= TMF_NCALLBACKS ||
+        tmf_slots[slot].state == NULL) {
         return;
     }
-    if (rt == NULL || rt->kind == CT_VOID) {
-        lua_pop(L, 1);
+    s = &tmf_slots[slot];
+    st = s->state;
+    /* ffi.errno in the callback sees what C left, and C gets back
+    ** what the callback's own calls left. */
+    st->err = err;
+    L = st->running != NULL ? st->running : s->mainth;
+    if (!lua_checkstack(L, LUA_MINSTACK)) {
+        /* No room even for an error object. */
+        if (st->running != NULL && st->pending == TMF_NOERROR) {
+            st->pending = TMF_STACKERROR;
+        }
+        errno = st->err;
         return;
     }
     memset(&r, 0, sizeof r);
-    r.type = rt;
+    r.slot = s;
+    r.frame = frame;
+    lua_pushcfunction(L, tmf_runcallback);
     lua_pushlightuserdata(L, &r);
-    lua_pushcclosure(L, tmf_storeresult, 1);
-    lua_insert(L, -2);
-    status = lua_pcall(L, 1, 0, 0);
-    if (status != LUA_OK) {
-        tmf_saveerror(L, st);
-        return;
+    if (lua_pcall(L, 1, 0, 0) == LUA_OK) {
+        if (r.isfloat) {
+            frame->xmm0 = r.result;
+        }
+        else {
+            frame->rax = r.result;
+        }
     }
-    if (rt->kind == CT_FLOAT) {
-        frame->xmm0 = r.slot;
+    else if (st->running == NULL) {
+        tmf_warnerror(L);
+        lua_pop(L, 1);
+    }
+    else if (st->pending == TMF_NOERROR) {
+        /* Leave the error on the stack for tmf_callfun. */
+        st->pending = TMF_ERRORONTOP;
     }
     else {
-        frame->rax = r.slot;
+        lua_pop(L, 1);
     }
+    errno = st->err;
 }

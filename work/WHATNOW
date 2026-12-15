@@ -3,12 +3,12 @@ WHATNOW
 What tam-moon is doing now and what comes next. Read this first; revise
 it at the end of every session (work/README-work).
 
-Updated: 2026-12-15, with W14
+Updated: 2026-12-15, with W15
 
 
 STATE
 
-  Version 0.4.0 on dev. The compiler is complete and passed its targets.
+  Version 0.4.1 on dev. The compiler is complete and passed its targets.
   Step 1 of P04 is done (W5): require("bit") works, in package.preload
   and not as a global. Step 2 is done (W6): the C type parser works,
   and require("ffi") gives cdef, sizeof, alignof, offsetof, os, arch
@@ -42,26 +42,30 @@ STATE
   [1] or [0] to its zero byte; other char arrays stay bounded.
   Step 5 is done (W13): Lua functions stored into function
   pointers call back through the 32 slots in src/ffi/x64.h, an
-  error in a callback reaches the outermost caller's pcall, and
+  error in a callback is raised by the C call that reached it, and
   ffi.gc attaches a finalizer with a second cdata metatable.
   Signal handlers written in Lua are unsafe (arch/ffi.md).
   Step 6 is done (W14): tools/collect-cdefs gathered the
   literal cdef texts from the neighbouring tam-* repositories
   and libtam (76 files, 104 texts); 75 parse in both tam-moon
   and luajit with identical sizeof and offsetof lines, and 1
-  is rejected by both. The one parser difference found (a
-  struct, union or enum specifier alone at the end of the
-  cdef text) is fixed, with cases in tests/ffi/layout.lua.
+  is rejected by both. With scripts that have no .lua suffix
+  (W15) it is 100 files and 148 texts, still with no
+  difference. The one parser difference found (a struct, union
+  or enum specifier alone at the end of the cdef text) is
+  fixed, with cases in tests/ffi/layout.lua.
   arch/ffi.md describes the whole ffi and bit modules, with a
-  Differences from LuaJIT table. PH04 is done.
+  Differences from LuaJIT table. PH04 is done. Review R4 of
+  steps 5 and 6 is done and its findings are fixed (W15).
 
 
 NEXT
 
-  Claude reviews step 6 before P05 (the plan says stop).
-  After that review, steps 7 to 14 in plans P05 and P06, one
-  per session, with the prompts in plans/P08-prompts.md.
-  P05 step 7 is next (measure real scripts, 0.4.1).
+  Steps 7 to 14 in plans P05 and P06, one per session, with
+  the prompts in plans/P08-prompts.md. P05 step 7 is next
+  (measure real scripts, 0.4.2), then stop for a review.
+  Step 13 of P06 (count the Lua 5.1 habits) needs none of the
+  steps before it and can be done at any time.
 
 
 BENCHMARKS
@@ -100,9 +104,12 @@ WATCH OUT
     cdata-errors.lua copy/fill).
   - make sanitize only passes outside the agent sandbox
     (LeakSanitizer and ptrace); see W9.
-  - The 32 callback slots are not reused while a state lives, so
-    a state making more than 32 callbacks raises an error; slots
-    are freed when the state closes.
+  - The 32 callback slots are not freed while a state lives, so
+    a state making more than 32 different callbacks raises an
+    error. The same function and type always share one slot.
+  - tests/compare.sh fails a program that a signal ends, even
+    when all modes agree. make sanitize skips program 1013,
+    where Lua 5.5.1 breaks its own assertion (Makefile).
   - tools/collect-cdefs collects only literal cdef arguments;
     a dynamic cdef text is skipped, so a file that loads ffi
     may produce no collected file. Collected texts are in

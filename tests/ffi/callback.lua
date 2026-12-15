@@ -7,6 +7,8 @@ int tmf_apply(int (*fn)(int), int);
 void tmf_apply_void(void (*fn)(int), int);
 int tmf_call_ops(struct TmfOps *ops, int x);
 int tmf_neg(int x);
+int tmf_errno_cb(int (*fn)(int), int e);
+int tmf_set_errno(int v);
 double tmf_mixed_cb(double (*fn)(long, double, int, const char *,
                                  struct TmfPt *),
                     long, double, int, const char *, struct TmfPt *);
@@ -78,5 +80,50 @@ ffi.C.qsort(arr, 6, ffi.sizeof("int"),
                          return x - y
                      end))
 print("sorted", arr[0], arr[1], arr[2], arr[3], arr[4], arr[5])
+
+-- A pcall in a callback catches the error of a nested callback, and
+-- the outer call carries on.
+print("caught inside", pcall(lib.tmf_apply, function(x)
+    print("inner", pcall(lib.tmf_apply, function(y)
+        error("inner boom", 0)
+    end, x))
+    return x + 1
+end, 1))
+
+-- Without one, the callback stops at the failed call.
+local reached = false
+print("not caught", pcall(lib.tmf_apply, function(x)
+    lib.tmf_apply(function(y) error("inner boom", 0) end, x)
+    reached = true
+    return x
+end, 1))
+print("reached", reached)
+
+-- An error in a coroutine's own C call stays in that coroutine.
+print("coroutine", lib.tmf_apply(function(x)
+    local co = coroutine.create(function()
+        lib.tmf_apply(function(y) error("co boom", 0) end, x)
+    end)
+    print("resume", coroutine.resume(co))
+    return x * 2
+end, 21))
+
+-- One function passed many times does not run out of callbacks.
+local function inc(x) return x + 1 end
+local sum = 0
+for i = 1, 100 do
+    sum = sum + lib.tmf_apply(inc, i)
+end
+print("same function", sum)
+
+-- errno: the callback sees what C left, and C what the callback left.
+print("errno kept", lib.tmf_errno_cb(function(x)
+    print("errno in callback", ffi.errno())
+    return 0
+end, 7))
+print("errno changed", lib.tmf_errno_cb(function(x)
+    lib.tmf_set_errno(9)
+    return 0
+end, 7), ffi.errno())
 
 print("end of callback")
