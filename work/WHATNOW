@@ -53,19 +53,20 @@ NEXT
 
 BENCHMARKS
 
-  Version 0.3.0, median of five runs on one machine, in seconds.
+  Version 0.3.6, median of five runs on one machine, in seconds.
+  Measured 2026-12-15 with make bench.
 
               tam-moon  lua5.5  luajit
-  calls          0.057   0.140   0.015
-  float-loop     0.035   0.325   0.035
-  sieve          0.048   0.157   0.067
+  calls          0.057   0.140   0.014
+  float-loop     0.035   0.326   0.035
+  sieve          0.061   0.186   0.067
   fields         0.090   0.445   0.022
-  methods        0.288   0.704   0.014
-  closures       0.422   0.469   0.332
-  strings        1.578   1.676   0.782
-  patterns       0.125   0.127   0.100
-  sort           0.080   0.094   0.098
-  byte-scan      0.086   0.334   0.039
+  methods        0.286   0.680   0.014
+  closures       0.426   0.469   0.332
+  strings        1.577   1.723   0.794
+  patterns       0.128   0.130   0.101
+  sort           0.084   0.095   0.098
+  byte-scan      0.087   0.333   0.039
 
 
 WAITING FOR FRED

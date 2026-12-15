@@ -1,0 +1,19 @@
+W12 BENCH TABLE
+
+Date: 2026-12-15
+AI harness: Muse Code powered by muse-ember-1.1
+AI model: muse-ember-1.1
+Commits: the one with this file
+
+DONE
+
+  - The BENCHMARKS table in work/WHATNOW refreshed at version
+    0.3.6 (was 0.3.0). Numbers are the medians make bench
+    printed on 2026-12-15; the script takes the median of five
+    runs per runtime. No code changed, so make test was not
+    re-run; make bench itself is the check.
+
+HANDOFF
+
+  - Step 5 of P04 is next (callbacks and finalizers, 0.3.7), as
+    planned. It was not started here.
