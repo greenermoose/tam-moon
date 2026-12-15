@@ -40,7 +40,8 @@ LIBS = -lm -ldl
 
 LUA_OBJS := $(patsubst src/lua/%.c,$(B)/lua/%.o,$(wildcard src/lua/*.c))
 JIT_OBJS = $(B)/jit/tmj.o $(B)/jit/tmj_helpers.o $(B)/jit/tmj_x64.o $(B)/jit/tmj_loop_x64.o
-OBJS = $(LUA_OBJS) $(JIT_OBJS)
+FFI_OBJS := $(patsubst src/ffi/%.c,$(B)/ffi/%.o,$(wildcard src/ffi/*.c))
+OBJS = $(LUA_OBJS) $(JIT_OBJS) $(FFI_OBJS)
 # A plain Lua, built first, runs DynASM.
 HOST_OBJS := $(patsubst src/lua/%.c,$(B)/host/%.o,$(filter-out src/lua/ltests.c,$(wildcard src/lua/*.c))) $(B)/host/tmj.o
 
@@ -61,6 +62,15 @@ $(B)/tam-moon: $(OBJS)
 $(B)/lua/%.o: src/lua/%.c Makefile VERSION
 	@mkdir -p $(@D)
 	$(CC) $(LUA_CFLAGS) $(CPPFLAGS) $(LUA_PATHS) -MMD -MP -c -o $@ $<
+
+$(B)/ffi/%.o: src/ffi/%.c Makefile VERSION
+	@mkdir -p $(@D)
+	$(CC) $(JIT_CFLAGS) $(CPPFLAGS) -MMD -MP -c -o $@ $<
+
+# A C program that checks the call and callback code without Lua.
+$(B)/ffi/x64test: tests/ffi/x64.c src/ffi/x64.c src/ffi/x64.h Makefile
+	@mkdir -p $(@D)
+	$(CC) $(JIT_CFLAGS) -Isrc -o $@ tests/ffi/x64.c src/ffi/x64.c
 
 $(B)/jit/%.o: src/jit/%.c Makefile VERSION
 	@mkdir -p $(@D)
@@ -104,6 +114,7 @@ _test:
 	@$(RUN_STAGE) "Official tests, JIT off" sh tests/official.sh $(B)/tam-moon off
 	@$(RUN_STAGE) "Official tests, JIT on" sh tests/official.sh $(B)/tam-moon on
 	@$(RUN_STAGE) "Official tests, JIT always" sh tests/official.sh $(B)/tam-moon always
+	+@$(RUN_STAGE) "C calls and callbacks" sh -c '$(MAKE) --no-print-directory $(B)/ffi/x64test && $(B)/ffi/x64test'
 	@$(RUN_STAGE) "Compare JIT modes" env SKIP=$(SLOW) sh tests/compare.sh $(B)/tam-moon tests/programs tests/luna
 
 # ltests.h turns on Lua's assertions and internal test library, and moves
@@ -123,6 +134,7 @@ _sanitize:
 	@$(RUN_STAGE) "Assertions, JIT always" sh tests/official.sh build/check/tam-moon always
 	+@$(RUN_STAGE) "Build with sanitizers" $(MAKE) --no-print-directory B=build/san OPT="$(CHECK_OPT) -DLUAI_ASSERT" EXTRA="$(SAN)" binary
 	@$(RUN_STAGE) "Sanitizers, JIT always" sh tests/official.sh build/san/tam-moon always
+	+@$(RUN_STAGE) "Sanitizers, C calls and callbacks" sh -c '$(MAKE) --no-print-directory B=build/san OPT="$(CHECK_OPT)" EXTRA="$(SAN)" build/san/ffi/x64test && build/san/ffi/x64test'
 	@$(RUN_STAGE) "Sanitizers, compare JIT modes" env ASAN_OPTIONS=allocator_may_return_null=1:log_path=$(CURDIR)/build/san/asan SKIP=$(SLOW) sh tests/compare.sh build/san/tam-moon tests/programs tests/luna
 
 bench:

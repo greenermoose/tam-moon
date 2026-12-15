@@ -43,4 +43,7 @@ IN THIS REPOSITORY
   PH03 / P03-baseline-jit.md      Complete baseline JIT
   PH04 / P04-ffi.md               FFI and bit
   PH05 / P05-fast-paths.md        Direct calls and registers
-  PH06 / P06-migration-pilot.md   Two real scripts
+  PH06 / P06-migration-pilot.md   Real scripts, and the size of the job
+
+  P07-working-rules.md            Rules for every implementation step
+  P08-prompts.md                  What to tell the worker for each step

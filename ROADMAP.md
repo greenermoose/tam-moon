@@ -3,8 +3,8 @@
 `tam-moon` is Lua 5.5 with a just-in-time compiler, so that Tamlinux
 scripts use one Lua version and run faster than under plain `lua`.
 
-- **Current version:** `0.3.0` (branch `dev`)
-- **Progress:** 3 of 6 phases done. PH04 is next.
+- **Current version:** `0.3.1` (branch `dev`)
+- **Progress:** 3 of 6 phases done. PH04 is in progress.
 - **Versioning:** each phase ends at a minor version; patch versions are
   fixes and steps inside a phase.
 
@@ -15,8 +15,8 @@ scripts use one Lua version and run faster than under plain `lua`.
 | **PH01** | 0.0.0–0.1.0 | Standard repository; plain Lua 5.5.1 builds and passes its tests | [P01-foundation.md](plans/P01-foundation.md) | Done (2026-12-15) |
 | **PH02** | 0.2.0 | Prove the JIT on arithmetic and loops, or stop | [P02-proof.md](plans/P02-proof.md) | Done (2026-12-15) |
 | **PH03** | 0.3.0 | Complete the baseline JIT | [P03-baseline-jit.md](plans/P03-baseline-jit.md) | Done (2026-12-15) |
-| **PH04** | 0.4.0 | FFI library and `bit` module | [P04-ffi.md](plans/P04-ffi.md) | Planned |
-| **PH05** | 0.5.0 | Direct calls and register use | [P05-fast-paths.md](plans/P05-fast-paths.md) | Planned |
+| **PH04** | 0.4.0 | FFI library and `bit` module | [P04-ffi.md](plans/P04-ffi.md) | In progress |
+| **PH05** | 0.5.0 | Speed up what real scripts need | [P05-fast-paths.md](plans/P05-fast-paths.md) | Planned |
 | **PH06** | 0.6.0 | Run two real scripts and compare with LuaJIT | [P06-migration-pilot.md](plans/P06-migration-pilot.md) | Planned |
 
 ## Decided
@@ -27,6 +27,9 @@ scripts use one Lua version and run faster than under plain `lua`.
   64-bit integers.
 - 2026-12-15: Stop after PH02 if the JIT cannot double loop speed. It did: the float loop runs 9.4x and the
   sieve 3.4x as fast as plain Lua.
+
+- 2026-12-15: P04 to P06 are split into steps for another agent to
+  implement. Claude reviews at the stops the plans name.
 
 ## Phases and milestones
 
@@ -59,7 +62,7 @@ scripts use one Lua version and run faster than under plain `lua`.
 
 | Version | Milestone | Status |
 | --- | --- | --- |
-| **0.5.0** | Direct Lua-to-Lua calls; numbers kept in registers in inner loops | Planned |
+| **0.5.0** | What profiles of real scripts call for | Planned |
 
 ### Phase PH06: Migration pilot (0.6.0) — [P06-migration-pilot.md](plans/P06-migration-pilot.md)
 

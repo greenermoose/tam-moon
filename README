@@ -48,10 +48,12 @@ WHERE THINGS ARE
   reviews/         reviews of the code
   src/lua/         Lua 5.5.1 with a few marked edits
   src/jit/         the compiler
+  src/ffi/         the start of the ffi module: calling C functions
   src/dynasm/      the assembler it uses, from LuaJIT
   tests/lua/       the official Lua tests
   tests/luna/      small programs from luna, run in every JIT mode
   tests/programs/  our own, written to catch JIT mistakes
+  tests/ffi/       checks for calling C functions
   tests/bench/     the benchmarks
   tools/           helper scripts for developing tam-moon
   work/            WHATNOW (read it first) and the work records

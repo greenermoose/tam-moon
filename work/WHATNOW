@@ -3,18 +3,37 @@ WHATNOW
 What tam-moon is doing now and what comes next. Read this first; revise
 it at the end of every session (work/README-work).
 
-Updated: 2026-12-15, with W3
+Updated: 2026-12-15, with W4
 
 
 STATE
 
-  Version 0.3.0 on dev. The compiler is complete and passed its targets.
+  Version 0.3.1 on dev. The compiler is complete and passed its targets.
   There is no ffi or bit module yet, so few Tamlinux scripts can run.
 
 
 NEXT
 
-  1. The ffi and bit modules (plans/P04-ffi.md).
+  Steps 1 to 14 in plans P04, P05 and P06, one per session, with the
+  prompts in plans/P08-prompts.md. Step 1 is next. Claude reviews after
+  steps 4, 6, 7, 11 and 14.
+
+
+BENCHMARKS
+
+  Version 0.3.0, median of five runs on one machine, in seconds.
+
+              tam-moon  lua5.5  luajit
+  calls          0.057   0.140   0.015
+  float-loop     0.035   0.325   0.035
+  sieve          0.048   0.157   0.067
+  fields         0.090   0.445   0.022
+  methods        0.288   0.704   0.014
+  closures       0.422   0.469   0.332
+  strings        1.578   1.676   0.782
+  patterns       0.125   0.127   0.100
+  sort           0.080   0.094   0.098
+  byte-scan      0.086   0.334   0.039
 
 
 WAITING FOR FRED
