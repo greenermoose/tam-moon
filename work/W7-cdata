@@ -1,0 +1,55 @@
+W7 CDATA VALUES
+
+Date: 2026-12-15
+AI harness: Muse Code 1.4.28
+AI model: muse-ember-1.1
+Commits: the one with this file
+
+DONE
+
+  - Step 3 of plans/P04-ffi.md: cdata values (0.3.4).
+    src/ffi/cdata.c holds the representation from the plan (a
+    type and an address; owning storage after the header, member
+    references anchored by the parent in user value 1, pointers
+    owning the pointer itself), the one conversion in each
+    direction (tmf_push and tmf_store, reached by everything),
+    and the metamethods: __index, __newindex, __add, __sub,
+    __eq, __lt, __le, __tostring and an erroring __len, on the
+    one metatable "tmf.cdata". Scalars come back as Lua numbers
+    and a NULL pointer as nil, per decisions 1 and 2.
+  - src/ffi/ffi.c registers new, cast, string, copy, fill and
+    errno, makes sizeof accept a cdata, caches type strings in
+    the tmf.typecache registry table, and raises "not supported"
+    for typeof, metatype and istype. Storing a Lua function into
+    a function pointer reaches tmf_storefunction in
+    src/ffi/callback.c, which errors until step 5; no callback
+    address is handed out yet.
+  - tests/ffi/new.lua, convert.lua and pointer.lua are shared
+    with luajit and match it in all three JIT modes; every row
+    of the plan's conversion table has a working case and a
+    failing one. cdata-errors.lua is tam-moon only: the nil and
+    number differences, NaN and out-of-range floats to integers,
+    char array overflow, void * rules for ffi.string, copy and
+    fill bounds, the unsupported three, and 10000 references to
+    members of short-lived structs, read back after
+    collectgarbage(). make test, make sanitize and make bench
+    run; see the report that came with the commit.
+
+FAILED
+
+  - make sanitize inside the agent sandbox: LeakSanitizer
+    cannot work under its ptrace rules, as in W5 and W6. It
+    passes outside the sandbox.
+  - The sieve benchmark reads about 20% slower than the table
+    in work/WHATNOW on both runs. Plain lua reads slower by
+    the same proportion in interleaved runs (the ratio to
+    tam-moon is unchanged), so it is machine state, as in W6.
+    No hot path changed in this step.
+
+HANDOFF
+
+  - Step 4 of plans/P04-ffi.md is next: calling C (0.3.5).
+    tmf_push and tmf_store are the conversions it must use,
+    and a cdata is recognised by metatable comparison in
+    tmf_asdata (src/ffi/cdata.c), which step 5 must extend to
+    the second, finalizer metatable.

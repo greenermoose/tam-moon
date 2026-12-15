@@ -243,7 +243,7 @@ Done when all layouts match `luajit` and the sanitizer run is clean.
 
 ## Step 3: cdata values (version 0.3.4)
 
-Status: not started.
+Status: done (0.3.4).
 
 Representation:
 

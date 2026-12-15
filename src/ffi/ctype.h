@@ -94,4 +94,26 @@ int tmf_cdef(lua_State *L);
 const CType *tmf_parsetype(lua_State *L, const char *text);
 int tmf_openffi(lua_State *L);
 
+/*
+** Cdata values (cdata.c). tmf_push reads the C value at addr (a
+** reference when parent is a stack index, for composite results)
+** and tmf_store writes the Lua value at idx into addr. A type
+** argument is a string, cached in the "tmf.typecache" registry
+** table; tmf_cdtypeof is NULL for a value that is not a cdata.
+*/
+void tmf_push(lua_State *L, const CType *t, void *addr, int parent);
+void tmf_store(lua_State *L, const CType *t, void *addr, int idx, int cast);
+const CType *tmf_typearg(lua_State *L, int idx);
+const CType *tmf_cdtypeof(lua_State *L, int idx);
+void tmf_initcdata(lua_State *L);
+int tmf_ffi_new(lua_State *L);
+int tmf_ffi_cast(lua_State *L);
+int tmf_ffi_string(lua_State *L);
+int tmf_ffi_copy(lua_State *L);
+int tmf_ffi_fill(lua_State *L);
+int tmf_ffi_errno(lua_State *L);
+
+/* Storing a Lua function into a function pointer (callback.c). */
+void tmf_storefunction(lua_State *L, const CType *t, void *addr, int idx);
+
 #endif
