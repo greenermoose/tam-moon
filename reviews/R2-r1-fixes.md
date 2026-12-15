@@ -12,7 +12,8 @@ which are half fixed (finding 3). `make test` and `make sanitize` pass.
 The fixes added a heap overflow and an unsafe library search. Fix
 findings 1 to 4 before step 5.
 
-All findings are open. Examples assume `local ffi = require("ffi")`.
+All findings were fixed in ed26887; reviews/R3-const-structs.md checks
+those fixes. Examples assume `local ffi = require("ffi")`.
 
 ## Findings
 

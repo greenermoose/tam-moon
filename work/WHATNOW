@@ -40,7 +40,8 @@ NEXT
 
   Steps 5 to 14 in plans P04, P05 and P06, one per session, with the
   prompts in plans/P08-prompts.md. P04 step 5 is next (callbacks and
-  finalizers, 0.3.7); review R2 is fixed (W10).
+  finalizers, 0.3.7); fix review R3 (reviews/R3-const-structs.md)
+  first. Review R2 is fixed (W10).
   Plain Lua functions stored into function pointers still reach
   callback.c and raise there; ffi.C closures do not.
 
