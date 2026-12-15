@@ -3,7 +3,31 @@
 This file lists every piece of code tam-moon takes from another project.
 An idea taken without its code goes in `ideas/`, not here.
 
-Nothing taken yet.
+## Lua 5.5.1
+
+- **Project:** Lua, https://www.lua.org/
+- **License:** MIT
+- **Source:** all C sources and headers, from
+  https://github.com/lua/lua at tag `v5.5.1` (7579fc9d)
+- **Here:** `src/lua/`
+- **Changes:** imported unchanged. Later edits are listed under "Edits to
+  Lua" below. `onelua.c`, the manual and the makefile were left out.
+- **Taken:** 2026-12-15
+
+## The official Lua tests
+
+- **Project:** Lua, as above
+- **License:** MIT
+- **Source:** `testes/` at the same tag
+- **Here:** `tests/lua/`
+- **Changes:** none
+- **Taken:** 2026-12-15
+
+## Edits to Lua
+
+None yet.
+
+
 
 ## How to record a piece
 
