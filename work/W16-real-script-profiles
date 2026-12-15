@@ -1,0 +1,44 @@
+W16 REAL SCRIPT PROFILES
+
+Date: 2026-12-15
+AI harness: Codex CLI 0.177.4
+AI model: GPT-6
+Commits: the one with this file
+
+GUIDANCE
+
+  Fred: "Work in the tam-moon repo. Read plans/P07-working-rules.md in
+  full, then plans/P05-fast-paths.md in full. Do step 7 of that plan.
+  Follow the working rules exactly, including what you must not edit
+  and when to stop. Before you write code, list the files you will add
+  or change and the tests you will write. Do not optimize anything in
+  this step. If a port gives different output under luajit and
+  tam-moon, find out why and report it; do not edit the script just to
+  hide the difference. When you finish, commit and end with the
+  report that the working rules describe. Then stop; do not start
+  step 8."
+
+  Fred: "Implement the plan."
+
+DONE
+
+  - Measured lint-corpus.lua, build-index.lua and make-timer.lua in
+    scratch. R5 has the five-run medians and ten largest symbols for
+    each workload.
+  - Checked stdout, stderr, status, generated corpus files and timer
+    ledgers under LuaJIT and both tam-moon modes. Explained the
+    unordered index cache and the timer's measured timestamps in R5.
+  - make test and make sanitize passed. make bench stayed within
+    5% of the baseline on all ten cases.
+
+FAILED
+
+  - Lua 5.5 rejected assignment to a generic for variable in the
+    original build-index.lua. The scratch port trims into a local.
+    The same edit works under LuaJIT.
+
+HANDOFF
+
+  - Claude reviews R5. Fred chooses which fast paths to investigate.
+  - The three scratch scripts are available for the P06 pilot. R5
+    identifies the source revisions and the sole port edit.

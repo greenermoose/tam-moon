@@ -34,7 +34,7 @@ A mistake here gives wrong answers, not error messages. So:
 
 ## Step 7: measure real scripts (version 0.4.2)
 
-Status: not started.
+Status: done (W16). See [R5](../reviews/R5-profiles.md). Review pending.
 
 No optimizing in this step.
 

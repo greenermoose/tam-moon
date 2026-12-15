@@ -3,12 +3,12 @@ WHATNOW
 What tam-moon is doing now and what comes next. Read this first; revise
 it at the end of every session (work/README-work).
 
-Updated: 2026-12-15, with W15
+Updated: 2026-12-15, with W16
 
 
 STATE
 
-  Version 0.4.1 on dev. The compiler is complete and passed its targets.
+  Version 0.4.2 on dev. The compiler is complete and passed its targets.
   Step 1 of P04 is done (W5): require("bit") works, in package.preload
   and not as a global. Step 2 is done (W6): the C type parser works,
   and require("ffi") gives cdef, sizeof, alignof, offsetof, os, arch
@@ -57,15 +57,18 @@ STATE
   arch/ffi.md describes the whole ffi and bit modules, with a
   Differences from LuaJIT table. PH04 is done. Review R4 of
   steps 5 and 6 is done and its findings are fixed (W15).
+  P05 step 7 is done (W16). R5 measures the three scratch ports.
+  The only port edit was in build-index.lua. The cold index
+  profile points to SHA-256 bit calls as a step 10 candidate.
 
 
 NEXT
 
-  Steps 7 to 14 in plans P05 and P06, one per session, with
-  the prompts in plans/P08-prompts.md. P05 step 7 is next
-  (measure real scripts, 0.4.2), then stop for a review.
-  Step 13 of P06 (count the Lua 5.1 habits) needs none of the
-  steps before it and can be done at any time.
+  Claude reviews reviews/R5-profiles.md. Fred chooses which of
+  P05 steps 8 to 10 to do after the review. Steps 11 to 14 remain
+  in P05 and P06, with the prompts in plans/P08-prompts.md.
+  P06 step 13 (count the Lua 5.1 habits) has no dependency on
+  the preceding steps.
 
 
 BENCHMARKS
@@ -88,7 +91,7 @@ BENCHMARKS
 
 WAITING FOR FRED
 
-  Nothing.
+  Choose which fast paths to pursue after Claude reviews R5.
 
 
 WATCH OUT
