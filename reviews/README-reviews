@@ -61,6 +61,7 @@ RECORD TEMPLATE
 IN THIS REPOSITORY
 
   R1-ffi-steps-1-4.md  the FFI, steps 1 to 4 of P04
+  R2-r1-fixes.md       the fixes for R1
 
   Add one line per review: its file name and
   what it reviewed.

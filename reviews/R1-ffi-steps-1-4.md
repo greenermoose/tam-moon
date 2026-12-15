@@ -14,7 +14,8 @@ declarations fail to parse, table initialisers lose union values, and
 findings 1 to 9 before step 5.
 
 Each example below was run under tam-moon and `luajit`. They assume
-`local ffi = require("ffi")`. All findings are open.
+`local ffi = require("ffi")`. Findings 1 to 14 were
+fixed in 00ba798; reviews/R2-r1-fixes.md checks those fixes.
 
 ## Findings
 
@@ -78,7 +79,8 @@ Each example below was run under tam-moon and `luajit`. They assume
 - **Fix:** allow `#s + 1`; drop the bound on the destination; treat a
   `nil` length as absent. `ffi.string` of a trailing `char data[1]`
   holding "hello" gives "h" here and "hello" in `luajit`; the plan asked
-  for that bound, so ask Fred before changing it.
+  for that bound, so ask Fred before changing it. Fred
+  chose LuaJIT's reading for trailing `[1]` members; done in 0.3.6.
 
 ### 8. Casts to an integer fail for arrays and NULL (high)
 
