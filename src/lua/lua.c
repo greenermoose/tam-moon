@@ -173,6 +173,9 @@ static int docall (lua_State *L, int narg, int nres) {
 
 
 static void print_version (void) {
+  /* tam-moon: name our own version before Lua's */
+  lua_writestring("tam-moon " TAM_MOON_VERSION "  ",
+                  strlen("tam-moon " TAM_MOON_VERSION "  "));
   lua_writestring(LUA_COPYRIGHT, strlen(LUA_COPYRIGHT));
   lua_writeline();
 }
@@ -307,6 +310,10 @@ static int collectargs (char **argv, int *first) {
         return args;  /* stop handling options */
     switch (argv[i][1]) {  /* else check option */
       case '-':  /* '--' */
+        if (strcmp(argv[i], "--version") == 0) {  /* tam-moon */
+          args |= has_v;
+          break;
+        }
         if (argv[i][2] != '\0')  /* extra characters after '--'? */
           return has_error;  /* invalid option */
         /* if there is a script name, it comes after '--' */

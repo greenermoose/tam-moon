@@ -3,8 +3,8 @@
 `tam-moon` is Lua 5.5 with a just-in-time compiler, so that Tamlinux
 scripts use one Lua version and run faster than under plain `lua`.
 
-- **Current version:** `0.0.0` (branch `dev`)
-- **Progress:** 0 of 6 phases done. PH01 is in progress.
+- **Current version:** `0.1.0` (branch `dev`)
+- **Progress:** 1 of 6 phases done. PH02 is in progress.
 - **Versioning:** each phase ends at a minor version; patch versions are
   fixes and steps inside a phase.
 
@@ -12,8 +12,8 @@ scripts use one Lua version and run faster than under plain `lua`.
 
 | Phase | Versions | Goal | Plan | Status |
 | --- | --- | --- | --- | --- |
-| **PH01** | 0.0.0–0.1.0 | Standard repository; plain Lua 5.5.1 builds and passes its tests | [P01-foundation.md](plans/P01-foundation.md) | In progress |
-| **PH02** | 0.2.0 | Prove the JIT on arithmetic and loops, or stop | [P02-proof.md](plans/P02-proof.md) | Planned |
+| **PH01** | 0.0.0–0.1.0 | Standard repository; plain Lua 5.5.1 builds and passes its tests | [P01-foundation.md](plans/P01-foundation.md) | Done (2026-12-15) |
+| **PH02** | 0.2.0 | Prove the JIT on arithmetic and loops, or stop | [P02-proof.md](plans/P02-proof.md) | In progress |
 | **PH03** | 0.3.0 | Complete the baseline JIT | [P03-baseline-jit.md](plans/P03-baseline-jit.md) | Planned |
 | **PH04** | 0.4.0 | FFI library and `bit` module | [P04-ffi.md](plans/P04-ffi.md) | Planned |
 | **PH05** | 0.5.0 | Direct calls and register use | [P05-fast-paths.md](plans/P05-fast-paths.md) | Planned |
@@ -34,13 +34,13 @@ scripts use one Lua version and run faster than under plain `lua`.
 | Version | Milestone | Status |
 | --- | --- | --- |
 | **0.0.0** | Standard repository from tam-idol 1.8.0 | Done (2026-12-15) |
-| **0.1.0** | Lua 5.5.1 builds as `tam-moon` and passes the official tests; benchmarks | In progress |
+| **0.1.0** | Lua 5.5.1 builds as `tam-moon` and passes the official tests; benchmarks | Done (2026-12-15) |
 
 ### Phase PH02: Proof (0.2.0) — [P02-proof.md](plans/P02-proof.md)
 
 | Version | Milestone | Status |
 | --- | --- | --- |
-| **0.2.0** | Hot functions and loops compile; loops at least 2x faster than plain Lua | Planned |
+| **0.2.0** | Hot functions and loops compile; loops at least 2x faster than plain Lua | In progress |
 
 ### Phase PH03: Baseline JIT (0.3.0) — [P03-baseline-jit.md](plans/P03-baseline-jit.md)
 

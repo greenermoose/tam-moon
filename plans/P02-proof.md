@@ -1,6 +1,6 @@
 # P02: Proof (PH02)
 
-- **Status:** not started
+- **Status:** in progress
 - **Goal:** show that compiling Lua 5.5 bytecode is worth it, or stop.
 
 ## Versions

@@ -30,3 +30,4 @@ KEEPING IT TRUE
 IN THIS REPOSITORY
 
   principles.md   the design rules every change follows
+  dependencies.md what the build and the program need

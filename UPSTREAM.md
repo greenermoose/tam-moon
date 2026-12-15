@@ -25,7 +25,8 @@ An idea taken without its code goes in `ideas/`, not here.
 
 ## Edits to Lua
 
-None yet.
+- `lua.c`: `-v` names the tam-moon version first; `--version` is the
+  same as `-v`.
 
 
 
@@ -45,3 +46,18 @@ One section per piece, newest last:
 Add the project's copyright notice to `COPYRIGHT` in the same commit.
 When upstream fixes a bug in code we took, check whether our copy has
 the same bug, and record what we did in `bugs/`.
+
+## Lua fixes made after 5.5.1
+
+Not taken yet. Review these before relying on the behavior they fix:
+
+- b35736b9 wrong result for `(-0.0 - 0)`
+- e8533201 wrong semantics in a numeric `for` loop with NaN
+- edb82e92 tail calls not updating `extraargs`
+- 15b2a781 calling `coroutine.close` while closing after an error
+- 4f620271 a coroutine cannot close itself unrestrictedly
+- 7e5df65b read after free when creating a type-error message
+- 0accc329 `debug.getlocal` can do an invalid memory access
+- cd5e9cb4 no memory-error message in `lua_pushvfstring`
+- 84f4a376, 750892d8 overflow when reading hexadecimal floats
+- 0b29f408 undefined behavior when applying a GC parameter

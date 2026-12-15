@@ -1,6 +1,6 @@
 # P01: Foundation (PH01)
 
-- **Status:** in progress; 0.0.0 landed 2026-12-15
+- **Status:** done in 0.1.0 (2026-12-15)
 - **Goal:** a tam-idol 1.8.0 repository whose `tam-moon` is plain Lua 5.5.1.
 
 ## Versions

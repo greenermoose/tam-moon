@@ -17,6 +17,8 @@ BUILDING
 
   make                 build build/tam-moon
   make test            run the tests
+  make sanitize        run the tests with assertions and sanitizers
+  make bench           compare with plain Lua and LuaJIT
   make install         install under PREFIX (default $HOME/.local)
   make uninstall       remove what make install installed
   make clean           remove build output
@@ -33,6 +35,9 @@ WHERE THINGS ARE
   plans/           one plan per phase
   playpen/         demos to run by hand
   reviews/         reviews of the code
+  src/lua/         Lua 5.5.1 with a few marked edits
+  tests/lua/       the official Lua tests
+  tests/bench/     the benchmarks
   tools/           helper scripts for developing tam-moon
   work/            WHATNOW (read it first) and the work records
   ROADMAP.md       phases, milestones and their status
