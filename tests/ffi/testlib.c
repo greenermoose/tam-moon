@@ -143,3 +143,30 @@ void *tmf_get_twice(void) {
 int tmf_apply(int (*fn)(int), int x) { return fn(x); }
 
 int tmf_neg(int x) { return -x; }
+
+int tmf_apply_twice(int (*fn)(int), int x) { return fn(x) + fn(x + 1); }
+
+void tmf_apply_void(void (*fn)(int), int x) { fn(x); }
+
+struct TmfOps {
+    int (*neg)(int);
+};
+
+int tmf_call_ops(struct TmfOps *ops, int x) { return ops->neg(x); }
+
+double tmf_mixed_cb(double (*fn)(long, double, int, const char *,
+                                 struct TmfPt *),
+                    long a, double b, int c, const char *s,
+                    struct TmfPt *p) {
+    return fn(a, b, c, s, p);
+}
+
+/* Sixteen callback arguments: LuaJIT accepts at most that many, and
+** nine longs put three of them on the stack. */
+double tmf_big_cb(double (*fn)(long, long, long, long, long, long,
+                               long, long, long, double, double,
+                               double, double, double, double, double),
+                  long a, double b) {
+    return fn(a, a + 1, a + 2, a + 3, a + 4, a + 5, a + 6, a + 7, a + 8,
+              b, b + 1, b + 2, b + 3, b + 4, b + 5, b + 6);
+}

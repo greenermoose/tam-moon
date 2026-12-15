@@ -177,9 +177,21 @@ int tmf_callfun(lua_State *L, const CType *ft, void *fn, int first) {
     c.nfpr = (uint32_t)nfpr;
     c.fn = fn;
     st = tmf_state(L);
-    errno = st->err;
-    tmf_call(&c);
-    st->err = errno;
+    {
+        lua_State *oldrunning = st->running;
+        st->running = L;
+        st->calldepth++;
+        errno = st->err;
+        tmf_call(&c);
+        st->err = errno;
+        st->calldepth--;
+        st->running = oldrunning;
+        /* A callback error is raised only here, when the outermost
+        ** call is done, never over the C frames in between. */
+        if (st->calldepth == 0) {
+            tmf_raisepending(L);
+        }
+    }
     if (rt != NULL && rt->kind == CT_VOID) {
         return 0;
     }
@@ -581,6 +593,7 @@ static const luaL_Reg tmf_lib[] = {
     {"copy", tmf_ffi_copy},
     {"fill", tmf_ffi_fill},
     {"errno", tmf_ffi_errno},
+    {"gc", tmf_ffi_gc},
     {"load", tmf_load},
     {"typeof", tmf_typeof},
     {"metatype", tmf_metatype},

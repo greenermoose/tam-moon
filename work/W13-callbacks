@@ -1,0 +1,50 @@
+W13 CALLBACKS
+
+Date: 2026-12-15
+AI harness: Muse Code
+AI model: muse-ember-1.1
+Commits: the one with this file
+
+DONE
+
+  - Step 5 of plans/P04-ffi.md: callbacks and finalizers (0.3.7).
+    src/ffi/callback.c replaces its placeholder. Storing a Lua
+    function into a function pointer takes a free slot of the 32
+    in src/ffi/x64.h, records the function's type there and
+    anchors the function in the owning state's registry. Slots
+    belong to the process; each records its owning state and main
+    thread, and a state's slots are freed when it closes, from
+    the TmfState __gc in src/ffi/ctype.c. A slot is not reused
+    while its state lives, implicitly made ones included, so the
+    33rd callback in one state raises "too many callbacks".
+  - tmf_callback reads the arguments by the declared types (gpr,
+    fpr, then the stack, as tmf_callfun places them), runs the
+    function with lua_pcall on the thread recorded in TmfState
+    around tmf_call, or on the owning state's main thread when no
+    call of ours is running, and stores the result with
+    tmf_store inside a protected call. The first error is kept
+    in the registry and raised by tmf_callfun when the outermost
+    call returns; the callback returns 0 to C meanwhile. A
+    callback may not yield. Structs by value and variadic
+    callbacks raise the kept error.
+  - ffi.gc(cdata, f) keeps f in user value 2 and switches the
+    cdata to a second metatable, the plain one plus __gc;
+    ffi.gc(cdata, nil) removes it. Both metatables count as
+    cdata everywhere. An error in a finalizer is a Lua warning.
+  - arch/ffi.md says signal handlers written in Lua are unsafe.
+  - Tests: tests/ffi/callback.lua (shared: qsort, a mixed
+    callback through testlib.c, sixteen arguments, a struct
+    field, a void callback), tests/ffi/gc.lua (shared), and
+    tests/ffi/callback-errors.lua (tam-moon only: an error in a
+    comparison reaches the caller's pcall, a nested callback and
+    its error, a yield, slots running out). testlib.c gained
+    tmf_apply_twice, tmf_apply_void, tmf_call_ops, tmf_mixed_cb
+    and tmf_big_cb.
+  - make test and make sanitize pass; ffi: 16 file(s) ran,
+    10 compared with luajit, 0 failed.
+
+HANDOFF
+
+  - Step 6 of plans/P04-ffi.md is next (0.4.0): real declarations
+    from the neighbouring tam-* repositories, then arch/ffi.md
+    in full and the README updates that step names.

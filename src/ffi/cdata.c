@@ -117,15 +117,27 @@ static CData *tmf_asdata(lua_State *L, int idx) {
     }
     {
         int hasmt = lua_getmetatable(L, absidx);
-        luaL_getmetatable(L, "tmf.cdata");
-        if (!hasmt || !lua_rawequal(L, -1, -2)) {
-            /* With no metatable only the cdata one was pushed. */
-            lua_pop(L, hasmt ? 2 : 1);
+        if (!hasmt) {
+            luaL_getmetatable(L, "tmf.cdata");
+            lua_pop(L, 1);
             return NULL;
         }
+        /* Both cdata metatables count: the plain one and the one
+        ** with __gc that ffi.gc switches to. */
+        luaL_getmetatable(L, "tmf.cdata");
+        if (lua_rawequal(L, -1, -2)) {
+            lua_pop(L, 2);
+            return p;
+        }
+        lua_pop(L, 1);
+        luaL_getmetatable(L, "tmf.cdata.gc");
+        if (lua_rawequal(L, -1, -2)) {
+            lua_pop(L, 2);
+            return p;
+        }
         lua_pop(L, 2);
+        return NULL;
     }
-    return p;
 }
 
 const CType *tmf_cdtypeof(lua_State *L, int idx) {
@@ -522,7 +534,7 @@ static void tmf_storeptr(lua_State *L, const CType *t, void *addr,
                 tmf_convert_error(L, idx, t);
                 return;
             }
-            tmf_storefunction(L, te, addr, idx);
+            tmf_storefunction(L, te, addr, idx, cast);
             return;
         }
         tmf_convert_error(L, idx, t);
@@ -1215,30 +1227,87 @@ static int tmf_callmeta(lua_State *L) {
     return tmf_callfun(L, ft, tmf_addrvalue(cd), 2);
 }
 
+/* The finalizer ffi.gc attached, in user value 2. An error in it
+** becomes a Lua warning, as with other objects: the warning is
+** reported through lua_warning and collection carries on. */
+static int tmf_cdata_gc(lua_State *L) {
+    int status;
+    lua_getiuservalue(L, 1, 2);
+    if (lua_isnil(L, -1)) {
+        lua_pop(L, 1);
+        return 0;
+    }
+    lua_pushvalue(L, 1);
+    status = lua_pcall(L, 1, 0, 0);
+    if (status != LUA_OK) {
+        const char *msg = lua_tostring(L, -1);
+        lua_warning(L, "ERROR in finalizer: ", 1);
+        lua_warning(L, msg != NULL ? msg : "(error in finalizer)", 0);
+        lua_pop(L, 1);
+    }
+    return 0;
+}
+
+/* ffi.gc(cdata, f) keeps f in user value 2 and switches the cdata
+** to the second metatable, which is the plain one plus __gc.
+** ffi.gc(cdata, nil) removes f and switches back. Either way the
+** cdata itself is returned. */
+int tmf_ffi_gc(lua_State *L) {
+    if (tmf_asdata(L, 1) == NULL) {
+        return luaL_argerror(L, 1, "cdata expected");
+    }
+    if (lua_isnil(L, 2)) {
+        lua_pushnil(L);
+        lua_setiuservalue(L, 1, 2);
+        luaL_getmetatable(L, "tmf.cdata");
+        lua_setmetatable(L, 1);
+    }
+    else {
+        lua_pushvalue(L, 2);
+        lua_setiuservalue(L, 1, 2);
+        luaL_getmetatable(L, "tmf.cdata.gc");
+        lua_setmetatable(L, 1);
+    }
+    lua_pushvalue(L, 1);
+    return 1;
+}
+
+static void tmf_fillcdata(lua_State *L, int withgc) {
+    lua_pushcfunction(L, tmf_index);
+    lua_setfield(L, -2, "__index");
+    lua_pushcfunction(L, tmf_newindex);
+    lua_setfield(L, -2, "__newindex");
+    lua_pushcfunction(L, tmf_add);
+    lua_setfield(L, -2, "__add");
+    lua_pushcfunction(L, tmf_sub);
+    lua_setfield(L, -2, "__sub");
+    lua_pushcfunction(L, tmf_eq);
+    lua_setfield(L, -2, "__eq");
+    lua_pushcfunction(L, tmf_lt);
+    lua_setfield(L, -2, "__lt");
+    lua_pushcfunction(L, tmf_le);
+    lua_setfield(L, -2, "__le");
+    lua_pushcfunction(L, tmf_tostring);
+    lua_setfield(L, -2, "__tostring");
+    lua_pushcfunction(L, tmf_len);
+    lua_setfield(L, -2, "__len");
+    lua_pushcfunction(L, tmf_callmeta);
+    lua_setfield(L, -2, "__call");
+    if (withgc) {
+        lua_pushcfunction(L, tmf_cdata_gc);
+        lua_setfield(L, -2, "__gc");
+    }
+    lua_pushstring(L, "ffi");
+    lua_setfield(L, -2, "__metatable");
+}
+
 void tmf_initcdata(lua_State *L) {
     if (luaL_newmetatable(L, "tmf.cdata")) {
-        lua_pushcfunction(L, tmf_index);
-        lua_setfield(L, -2, "__index");
-        lua_pushcfunction(L, tmf_newindex);
-        lua_setfield(L, -2, "__newindex");
-        lua_pushcfunction(L, tmf_add);
-        lua_setfield(L, -2, "__add");
-        lua_pushcfunction(L, tmf_sub);
-        lua_setfield(L, -2, "__sub");
-        lua_pushcfunction(L, tmf_eq);
-        lua_setfield(L, -2, "__eq");
-        lua_pushcfunction(L, tmf_lt);
-        lua_setfield(L, -2, "__lt");
-        lua_pushcfunction(L, tmf_le);
-        lua_setfield(L, -2, "__le");
-        lua_pushcfunction(L, tmf_tostring);
-        lua_setfield(L, -2, "__tostring");
-        lua_pushcfunction(L, tmf_len);
-        lua_setfield(L, -2, "__len");
-        lua_pushcfunction(L, tmf_callmeta);
-        lua_setfield(L, -2, "__call");
-        lua_pushstring(L, "ffi");
-        lua_setfield(L, -2, "__metatable");
+        tmf_fillcdata(L, 0);
+    }
+    lua_pop(L, 1);
+    if (luaL_newmetatable(L, "tmf.cdata.gc")) {
+        tmf_fillcdata(L, 1);
     }
     lua_pop(L, 1);
 }

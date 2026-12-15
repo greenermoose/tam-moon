@@ -68,7 +68,9 @@ char *tmf_arena_strndup(TmfState *st, const char *s, size_t n) {
 
 static int tmf_state_gc(lua_State *L) {
     TmfState *st = lua_touserdata(L, 1);
-    TmfBlock *b = st->blocks;
+    TmfBlock *b;
+    tmf_freestate(st);
+    b = st->blocks;
     while (b != NULL) {
         TmfBlock *next = b->next;
         free(b);
@@ -150,6 +152,7 @@ TmfState *tmf_state(lua_State *L) {
     lua_pop(L, 1);
     st = lua_newuserdatauv(L, sizeof(TmfState), 0);
     memset(st, 0, sizeof *st);
+    st->errref = LUA_NOREF;
     /* The metatable's registry key must differ from "tmf.state". */
     luaL_newmetatable(L, "tmf.state.mt");
     lua_pushcfunction(L, tmf_state_gc);

@@ -31,5 +31,6 @@ IN THIS REPOSITORY
 
   principles.md   the design rules every change follows
   jit.md          how the compiler works
+  ffi.md          how the ffi callbacks and finalizers work
   data-structures.md  what the compiler adds to Lua's structures
   dependencies.md what the build and the program need

@@ -3,12 +3,12 @@ WHATNOW
 What tam-moon is doing now and what comes next. Read this first; revise
 it at the end of every session (work/README-work).
 
-Updated: 2026-12-15, with W11
+Updated: 2026-12-15, with W13
 
 
 STATE
 
-  Version 0.3.6 on dev. The compiler is complete and passed its targets.
+  Version 0.3.7 on dev. The compiler is complete and passed its targets.
   Step 1 of P04 is done (W5): require("bit") works, in package.preload
   and not as a global. Step 2 is done (W6): the C type parser works,
   and require("ffi") gives cdef, sizeof, alignof, offsetof, os, arch
@@ -40,15 +40,19 @@ STATE
   only). A string stored in void * now needs a cast, as in LuaJIT.
   By Fred's word (0.3.6), ffi.string reads a last member declared
   [1] or [0] to its zero byte; other char arrays stay bounded.
+  Step 5 is done (W13): Lua functions stored into function
+  pointers call back through the 32 slots in src/ffi/x64.h, an
+  error in a callback reaches the outermost caller's pcall, and
+  ffi.gc attaches a finalizer with a second cdata metatable.
+  Signal handlers written in Lua are unsafe (arch/ffi.md).
 
 
 NEXT
 
-  Steps 5 to 14 in plans P04, P05 and P06, one per session, with the
-  prompts in plans/P08-prompts.md. P04 step 5 is next (callbacks and
-  finalizers, 0.3.7). Reviews R2 (W10) and R3 (W11) are fixed.
-  Plain Lua functions stored into function pointers still reach
-  callback.c and raise there; ffi.C closures do not.
+  Steps 6 to 14 in plans P04, P05 and P06, one per session, with the
+  prompts in plans/P08-prompts.md. P04 step 6 is next (real
+  declarations and the documents, 0.4.0). Reviews R2 (W10) and
+  R3 (W11) are fixed.
 
 
 BENCHMARKS
@@ -87,3 +91,6 @@ WATCH OUT
     cdata-errors.lua copy/fill).
   - make sanitize only passes outside the agent sandbox
     (LeakSanitizer and ptrace); see W9.
+  - The 32 callback slots are not reused while a state lives, so
+    a state making more than 32 callbacks raises an error; slots
+    are freed when the state closes.
