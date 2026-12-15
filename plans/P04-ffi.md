@@ -2,7 +2,7 @@
 
 - **Status:** in progress; steps 1 to 4 are done; the low-level call
   and callback entry code exists (0.3.1); review R1 on steps 1 to 4
-  is fixed in W9 (still 0.3.5)
+  is fixed in W9 (0.3.5); review R2 of those fixes is open
 - **Goal:** let scripts written for LuaJIT's `ffi` run on tam-moon with
   few edits.
 
@@ -300,7 +300,9 @@ Functions:
   2^31 - 1 bytes.
 - `ffi.cast(type, value)`.
 - `ffi.string(ptr [, len])`. Without `len` it stops at a zero byte; for a
-  char array it never reads past the end. Accepts `void *` only with
+  char array it never reads past the end, except a last struct member
+  declared `[1]` or `[0]`, which holds data of any length and is read as
+  LuaJIT reads it (Fred, 2026-12-15). Accepts `void *` only with
   `len`. `nil` is an error.
 - `ffi.copy(dst, src, len)` and `ffi.copy(dst, str)`, which copies the
   final zero. `ffi.fill(dst, len [, c])`.
@@ -404,7 +406,7 @@ million `ffi.C.getpid()` calls takes no more than three times as long as
 
 **Then stop. Claude reviews steps 1 to 4 before step 5.**
 
-## Step 5: callbacks and finalizers (version 0.3.6)
+## Step 5: callbacks and finalizers (version 0.3.7)
 
 Status: not started.
 

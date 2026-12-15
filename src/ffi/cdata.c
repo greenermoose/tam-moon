@@ -26,6 +26,7 @@ typedef struct CData {
     const CType *type;
     void *addr;
     size_t size;           /* bytes of value storage at addr */
+    int istail;            /* a trailing [0] or [1] member; see tmf_istail */
 } CData;
 
 /* Storage sizes stay below 2^31 bytes, as the plan requires. */
@@ -141,6 +142,7 @@ static CData *tmf_owned(lua_State *L, const CType *t, size_t size) {
     CData *cd = lua_newuserdatauv(L, sizeof(CData) + 16 + size + 16, 2);
     cd->type = t;
     cd->size = size;
+    cd->istail = 0;
     cd->addr = (char *)cd + sizeof(CData) + 16;
     luaL_getmetatable(L, "tmf.cdata");
     lua_setmetatable(L, -2);
@@ -155,6 +157,7 @@ static void tmf_ref(lua_State *L, const CType *t, void *addr, int parent) {
     cd->type = t;
     cd->addr = addr;
     cd->size = t->size;
+    cd->istail = 0;
     luaL_getmetatable(L, "tmf.cdata");
     lua_setmetatable(L, -2);
     lua_pushvalue(L, pabs);
@@ -793,6 +796,22 @@ static const CType *tmf_member(lua_State *L, CData *cd, const char *name,
     return NULL;
 }
 
+/* Whether the member of type ft at offset off ends struct t and is an
+** array of at most one element. C declares data of any length that way,
+** so its declared size says nothing about where the data ends. */
+static int tmf_istail(const CType *t, const CType *ft, size_t off) {
+    const CField *last;
+    if (ft->kind != CT_ARRAY || ft->isvla || ft->count > 1 ||
+        t->kind != CT_STRUCT || t->nfields <= 0) {
+        return 0;
+    }
+    last = &t->fields[t->nfields - 1];
+    if (last->name == NULL && off >= last->offset) {
+        return tmf_istail(last->type, ft, off - last->offset);
+    }
+    return last->type == ft && last->offset == off;
+}
+
 static void *tmf_basaddr(CData *cd) {
     return tmf_addrvalue(cd);
 }
@@ -817,6 +836,9 @@ static int tmf_index(lua_State *L) {
             return luaL_error(L, "'%s' has no member named '%s'", tn, name);
         }
         tmf_push(L, ft, (char *)tmf_basaddr(cd) + off, 1);
+        if (tmf_istail(t->kind == CT_PTR ? t->elem : t, ft, off)) {
+            tmf_asdata(L, -1)->istail = 1;
+        }
         return 1;
     }
     if (!tmf_intkey(L, 2, &i)) {
@@ -1443,7 +1465,7 @@ int tmf_ffi_string(lua_State *L) {
         if (cd->type->isqmark) {
             bound = cd->size;
         }
-        else if (cd->type->isvla) {
+        else if (cd->type->isvla || cd->istail) {
             bound = (size_t)-1;
         }
         else {

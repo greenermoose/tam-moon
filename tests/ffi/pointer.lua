@@ -153,4 +153,20 @@ collectgarbage()
 print("refs kept", fi(refs[1][0]), fi(refs[2].v), fi(refs[9999][0]),
       fi(refs[10000].v))
 
+ffi.cdef[[
+typedef struct { int n; char data[1]; } Tail1;
+typedef struct { int n; char data[0]; } Tail0;
+typedef struct { int n; struct { short k; char data[1]; }; } TailAnon;
+]]
+local raw = ffi.new("char[32]")
+ffi.copy(raw + 4, "hello")
+print("string trailing [1]", ffi.string(ffi.cast("Tail1 *", raw).data))
+print("string trailing [1] by value",
+      ffi.string(ffi.cast("Tail1 *", raw)[0].data))
+print("string trailing [0]", ffi.string(ffi.cast("Tail0 *", raw).data))
+print("string trailing anonymous",
+      ffi.string(ffi.cast("TailAnon *", raw).data))
+print("string trailing with len",
+      ffi.string(ffi.cast("Tail1 *", raw).data, 4))
+
 print("end of pointer")

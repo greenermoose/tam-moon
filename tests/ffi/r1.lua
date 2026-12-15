@@ -15,7 +15,6 @@ ffi.cdef[[
 int getpid(void);
 struct R1Holder { char *cp; const char *scp; void *vp; };
 struct R1LD { long double d; int n; };
-struct R1Flex { int n; char data[1]; };
 ]]
 
 -- Finding 5: repeated [?] new must not leak a type each time. The
@@ -113,11 +112,17 @@ status("metatable index bad arg",
        end)
 print("getmetatable is ffi string", type(getmetatable(arr)) == "string")
 
--- Finding 7 (plan bound kept): ffi.string of a char array never reads
--- past the array, even for a trailing data[1] filled by ffi.copy.
-local fl = ffi.new("struct R1Flex")
-ffi.copy(fl.data, "hello", 6)
-print("string trailing array bounded", ffi.string(fl.data))
+-- Finding 7: a trailing data[1] is read past its end (pointer.lua).
+-- Any other char array still stops at its own end, unlike LuaJIT.
+ffi.cdef[[
+struct R1Mid { char a[1]; char b[7]; };
+struct R1Tail4 { int n; char data[4]; };
+]]
+local raw = ffi.new("char[16]", "hello world")
+print("string middle array bounded",
+      ffi.string(ffi.cast("struct R1Mid *", raw).a))
+print("string trailing [4] bounded",
+      ffi.string(ffi.cast("struct R1Tail4 *", raw).data))
 
 -- Finding 11 (void *): a Lua string is a const char *, so storing it
 -- in void * drops const without a cast. A cast still works.
