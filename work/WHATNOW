@@ -3,22 +3,24 @@ WHATNOW
 What tam-moon is doing now and what comes next. Read this first; revise
 it at the end of every session (work/README-work).
 
-Updated: 2026-12-15, with W5
+Updated: 2026-12-15, with W6
 
 
 STATE
 
-  Version 0.3.2 on dev. The compiler is complete and passed its targets.
+  Version 0.3.3 on dev. The compiler is complete and passed its targets.
   Step 1 of P04 is done (W5): require("bit") works, in package.preload
-  and not as a global. There is no ffi module yet.
+  and not as a global. Step 2 is done (W6): the C type parser works,
+  and require("ffi") gives cdef, sizeof, alignof, offsetof, os, arch
+  and abi. Layouts match luajit. There are no cdata values or calls
+  yet; declarations are held in registry tables for steps 3 and 4.
 
 
 NEXT
 
-  Steps 2 to 14 in plans P04, P05 and P06, one per session, with the
-  prompts in plans/P08-prompts.md. P04 step 2 is next (C types and
-  the declaration parser, 0.3.3). Claude reviews after steps 4, 6, 7,
-  11 and 14.
+  Steps 3 to 14 in plans P04, P05 and P06, one per session, with the
+  prompts in plans/P08-prompts.md. P04 step 3 is next (cdata values,
+  0.3.4). Claude reviews after steps 4, 6, 7, 11 and 14.
 
 
 BENCHMARKS

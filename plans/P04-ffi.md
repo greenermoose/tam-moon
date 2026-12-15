@@ -1,6 +1,7 @@
 # P04: FFI (PH04)
 
-- **Status:** in progress; the call and callback code exists (0.3.1)
+- **Status:** in progress; steps 1 and 2 are done; the call and
+  callback code exists (0.3.1)
 - **Goal:** let scripts written for LuaJIT's `ffi` run on tam-moon with
   few edits.
 
@@ -144,7 +145,7 @@ Done when the test output matches `luajit` in all modes.
 
 ## Step 2: C types and the declaration parser (version 0.3.3)
 
-Status: not started.
+Status: done (0.3.3).
 
 Types (`ctype.h`):
 

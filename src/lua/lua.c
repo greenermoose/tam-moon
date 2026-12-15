@@ -23,6 +23,7 @@
 #include "jit/tmj.h"
 
 extern int tmf_openbit(lua_State *L);  /* tam-moon */
+extern int tmf_openffi(lua_State *L);  /* tam-moon */
 
 
 #if !defined(LUA_PROGNAME)
@@ -782,6 +783,8 @@ static int pmain (lua_State *L) {
   lua_pop(L, 1);
 #ifndef TMJ_DISABLE  /* tam-moon: the host build has no src/ffi/ */
   luaL_requiref(L, "bit", tmf_openbit, 0);  /* tam-moon */
+  lua_pop(L, 1);
+  luaL_requiref(L, "ffi", tmf_openffi, 0);  /* tam-moon */
   lua_pop(L, 1);
 #endif
   if (jitmode < 0 && !(args & has_E)) {

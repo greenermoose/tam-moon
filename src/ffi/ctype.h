@@ -1,0 +1,97 @@
+#ifndef TMF_CTYPE_H
+#define TMF_CTYPE_H
+
+/*
+** C types for the ffi module. Types are described once and shared; a
+** CType pointer stays valid until the Lua state closes, because every
+** type is carved from arena blocks owned by one userdata in the
+** registry (key "tmf.state"). Nothing frees a type, so no type is
+** ever copied behind a holder's back: a const version is a fresh
+** copy with isconst set, and a completed tag fills in the object
+** that earlier pointers already refer to.
+**
+** The registry also holds the name tables: "tmf.types" (typedef
+** names), "tmf.tags" ("struct S" and the like), "tmf.consts"
+** (integer constants), "tmf.funcs" and "tmf.vars" (declared
+** functions and variables; each entry is a table with the type as
+** light userdata in field "type" and the symbol name in "sym").
+*/
+
+#include <stddef.h>
+
+#include "lua.h"
+
+enum { CT_VOID, CT_BOOL, CT_INT, CT_FLOAT, CT_ENUM, CT_PTR, CT_ARRAY,
+       CT_STRUCT, CT_UNION, CT_FUNC };
+
+typedef struct CField {
+    char *name;            /* NULL for an anonymous struct or union */
+    struct CType *type;
+    size_t offset;
+} CField;
+
+typedef struct CType {
+    int kind;
+    int isunsigned, isconst, isvararg, isvla, complete;
+    size_t size, align;
+    struct CType *elem;    /* pointed to, element, or result type */
+    size_t count;          /* array elements */
+    CField *fields;        /* members, or function parameters */
+    int nfields;
+    char *name;            /* tag, for messages */
+} CType;
+
+typedef struct TmfBlock {
+    struct TmfBlock *next;
+    size_t used, cap;
+} TmfBlock;
+
+typedef struct TmfState {
+    TmfBlock *blocks;
+    int err;               /* saved errno value, for ffi.errno */
+} TmfState;
+
+/* The per-state data, created on first use. */
+TmfState *tmf_state(lua_State *L);
+
+/* Arena allocation: zeroed, never freed individually. */
+void *tmf_arena(TmfState *st, size_t size, size_t align);
+char *tmf_arena_strndup(TmfState *st, const char *s, size_t n);
+
+/* Pushes a registry name table and returns its absolute index. */
+int tmf_table(lua_State *L, const char *key);
+
+CType *tmf_newtype(TmfState *st);
+CType *tmf_copytype(TmfState *st, const CType *t);
+
+/*
+** Type equality for declarations: pointer and array types match when
+** their elements match, functions when result and parameters match,
+** tags only when they are the same object. Const is ignored.
+*/
+int tmf_sametype(const CType *a, const CType *b);
+
+/* Writes the type as C would spell it; returns the length. */
+size_t tmf_typename(char *buf, size_t sz, const CType *t);
+
+/*
+** Computes size, alignment and member offsets for an array, struct
+** or union type, following the x86-64 System V ABI. A type that is
+** already complete is left alone. Returns 0 on success, -1 on error
+** with a message in err.
+*/
+int tmf_layout(CType *t, int packed, size_t alignmin,
+               char *err, size_t errsz);
+
+/*
+** Finds a member by name, looking inside anonymous members. Returns
+** its type and sets *offset, or NULL when there is no such member.
+*/
+const CType *tmf_field(const CType *t, const char *name, size_t *offset);
+
+/* The declaration parser and the ffi table (cparse.c, ffi.c). */
+int tmf_cdef(lua_State *L);
+const CType *tmf_parsetype(lua_State *L, const char *text);
+int tmf_openffi(lua_State *L);
+
+#endif
