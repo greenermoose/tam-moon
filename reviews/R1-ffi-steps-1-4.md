@@ -151,8 +151,12 @@ up a callback slot. Recognise `tmf_ccall` closures and pass the C address.
 
 ## Limits
 
-- `make test` was run and passed. `make sanitize` passed its assertion
-  stages; its sanitizer stages had not finished when this was written.
-  `make bench` and `idol-check` were not run.
+- `make test`, `make sanitize` and `idol-check` were run and passed.
+- `make sanitize` prints three "Aborted" lines. They are
+  `tests/luna/1013_unpack_at_the_limit.lua`, once per JIT mode. Plain Lua
+  5.5.1 built with `-DLUAI_ASSERT` stops at the same assertion in
+  `lapi.c`, so it is not from this work. It does mean the sanitizer run
+  checks nothing in that program.
+- `make bench` was not run: work on the fixes had started in the checkout.
 - The parser was read, not fuzzed further. Declarations from real scripts
   were not tried; that is step 6.
