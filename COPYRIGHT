@@ -15,7 +15,7 @@ FOR A PARTICULAR PURPOSE.
 CODE TAKEN FROM OTHER PROJECTS
 
 UPSTREAM.md lists each piece, its source and commit, and how it was
-changed. The Lua and DynASM licenses below both carry this text:
+changed. The licenses named below all carry this text:
 
   Permission is hereby granted, free of charge, to any person obtaining
   a copy of this software and associated documentation files (the
@@ -43,3 +43,7 @@ Lua (src/lua, tests/lua): the MIT license above.
 DynASM, from LuaJIT (src/dynasm): the MIT license above.
 
   Copyright (C) 2005-2026 Mike Pall. All rights reserved.
+
+Comparison programs from luna (tests/luna): the MIT license above.
+
+  Copyright (c) 2026 GOLIA K.K.

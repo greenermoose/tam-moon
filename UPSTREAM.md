@@ -23,10 +23,35 @@ An idea taken without its code goes in `ideas/`, not here.
 - **Changes:** none
 - **Taken:** 2026-12-15
 
+
+## DynASM
+
+- **Project:** LuaJIT, https://luajit.org/
+- **License:** MIT
+- **Source:** `dynasm/` at commit b82d612f: `dynasm.lua`, `dasm_x86.lua`,
+  `dasm_x64.lua`, `dasm_proto.h`, `dasm_x86.h`
+- **Here:** `src/dynasm/`
+- **Changes:** none. `bit.lua` there is ours; it gives DynASM the few `bit`
+  functions it needs under plain Lua 5.5.
+- **Taken:** 2026-12-15
+
+## Comparison programs from luna
+
+- **Project:** luna, https://github.com/goliajp/luna
+- **License:** MIT or Apache 2.0; we use MIT
+- **Source:** `crates/luna-core/tests/diff_puc/5.5/` at commit a6549774
+- **Here:** `tests/luna/` (509 programs, with their license)
+- **Changes:** none. We compare our own JIT modes with each other.
+- **Taken:** 2026-12-15
 ## Edits to Lua
 
 - `lua.c`: `-v` names the tam-moon version first; `--version` is the
   same as `-v`.
+- `lua.c`: `-j` options, `TAM_MOON_JIT`, and the `jit` module.
+- `lobject.h`, `lfunc.c`: each function has a counter and its code.
+- `lstate.h`, `lstate.c`: the JIT's state, and where a call returns to.
+- `lvm.c`, `lvm.h`: the ways into compiled code; `forprep` and
+  `pushclosure` are no longer private to the file.
 
 
 

@@ -21,6 +21,7 @@
 #include "lmem.h"
 #include "lobject.h"
 #include "lstate.h"
+#include "jit/tmj.h"
 
 
 
@@ -263,6 +264,12 @@ Proto *luaF_newproto (lua_State *L) {
   f->linedefined = 0;
   f->lastlinedefined = 0;
   f->source = NULL;
+  f->jit = NULL;
+#if TMJ_ENABLED
+  f->hot = tmj_hotcount(G(L));
+#else
+  f->hot = 0;
+#endif
   return f;
 }
 
@@ -283,6 +290,9 @@ lu_mem luaF_protosize (Proto *p) {
 
 
 void luaF_freeproto (lua_State *L, Proto *f) {
+#if TMJ_ENABLED
+  tmj_freeproto(G(L), f);
+#endif
   if (!(f->flag & PF_FIXED)) {
     luaM_freearray(L, f->code, cast_sizet(f->sizecode));
     luaM_freearray(L, f->lineinfo, cast_sizet(f->sizelineinfo));

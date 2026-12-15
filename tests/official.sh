@@ -1,7 +1,7 @@
 #!/bin/sh
 # Run the official Lua tests with one tam-moon binary.
 #
-#   tests/official.sh <binary>
+#   tests/official.sh <binary> [off | on | always]
 #
 # The tests write files beside themselves, so they run in a scratch copy
 # under the binary's build directory.
@@ -9,6 +9,7 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 bin=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 work=$(dirname "$bin")/official
+export TAM_MOON_JIT="${2:-on}"
 rm -rf "$work"
 mkdir -p "$work"
 cp -R "$here/lua/." "$work"
@@ -25,4 +26,4 @@ if ! : | "$bin" -W all.lua >log 2>&1; then
 	exit 1
 fi
 grep -q 'final OK' log || { tail -25 log; exit 1; }
-echo "official tests: final OK"
+echo "official tests, JIT $TAM_MOON_JIT: final OK"

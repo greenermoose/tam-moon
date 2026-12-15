@@ -623,6 +623,8 @@ typedef struct Proto {
   LocVar *locvars;  /* information about local variables (debug information) */
   TString  *source;  /* used for debug information */
   GCObject *gclist;
+  struct TmjCode *jit;  /* tam-moon: compiled code, or NULL */
+  int hot;  /* tam-moon: runs left before compiling; 0 means never */
 } Proto;
 
 /* }================================================================== */

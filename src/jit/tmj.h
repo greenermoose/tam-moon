@@ -1,0 +1,85 @@
+#ifndef TMJ_H
+#define TMJ_H
+
+/*
+ * tam-moon's JIT: the interface Lua's core uses.
+ *
+ * A function that runs often is compiled whole. Its compiled code works on
+ * the same Lua stack as the interpreter, so either can take over from the
+ * other at the points listed in TmjCode.entry. arch/jit.md explains how.
+ */
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "lobject.h"
+#include "lstate.h"
+
+#if defined(__x86_64__) && defined(__linux__) && !defined(TMJ_DISABLE)
+#define TMJ_ENABLED 1
+#else
+#define TMJ_ENABLED 0
+#endif
+
+/* Why compiled code came back to the interpreter. In each case L->ci is
+ * the frame to continue. */
+enum {
+    TMJ_DONE = 0,    /* the frame luaV_execute started with has returned */
+    TMJ_RESUME = 1,  /* continue at savedpc, which must run interpreted */
+    TMJ_START = 2,   /* begin the new frame in L->ci */
+    TMJ_RETURN = 3   /* a callee returned to the frame in L->ci */
+};
+
+enum { TMJ_MODE_OFF, TMJ_MODE_ON, TMJ_MODE_ALWAYS };
+
+/* Remembers where a constant key was last found in a table's hash part. */
+typedef struct TmjCell {
+    uint32_t node;   /* byte offset into the node array */
+    uint8_t lsize;   /* lsizenode of the table it was found in */
+    uint8_t tries;
+    uint16_t unused;
+} TmjCell;
+
+typedef struct TmjCode {
+    uint8_t *mc;        /* machine code, executable and read-only */
+    size_t size;
+    struct TmjArena *arena;
+    TmjCell *cells;
+    uint32_t entry[];   /* per bytecode instruction: offset into mc, or 0 */
+} TmjCode;
+
+#if TMJ_ENABLED
+
+LUAI_FUNC int tmj_init(global_State *g);      /* 0 if out of memory */
+LUAI_FUNC void tmj_close(global_State *g);
+LUAI_FUNC void tmj_freeproto(global_State *g, Proto *p);
+LUAI_FUNC int tmj_hotcount(const global_State *g);
+
+/* The function's counter ran out: compile it. Never raises an error. On
+ * failure the function stays interpreted for good. */
+LUAI_FUNC void tmj_hot(lua_State *L, Proto *p);
+
+/* Run compiled code at addr in frame ci. Returns a TMJ_ reason. */
+LUAI_FUNC int tmj_enter(lua_State *L, CallInfo *ci, const void *addr);
+
+/* Where compiled code can start at pc, or NULL. */
+static inline const void *tmj_entry(const Proto *p, const Instruction *pc) {
+    uint32_t e = p->jit->entry[pc - p->code];
+    return e == 0 ? NULL : p->jit->mc + e;
+}
+
+#define tmj_count(L, p) \
+    do { \
+        if ((p)->hot > 0 && --(p)->hot == 0) { \
+            tmj_hot(L, p); \
+        } \
+    } while (0)
+
+#endif
+
+/* Mode control and counters for the standalone program and the jit
+ * library. Safe to call where the JIT is not built in. */
+LUA_API void tmj_setmode(lua_State *L, int mode);
+LUAMOD_API int tmj_openlib(lua_State *L);
+
+#endif

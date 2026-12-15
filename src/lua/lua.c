@@ -20,6 +20,7 @@
 #include "lauxlib.h"
 #include "lualib.h"
 #include "llimits.h"
+#include "jit/tmj.h"
 
 
 #if !defined(LUA_PROGNAME)
@@ -97,6 +98,9 @@ static void print_usage (const char *badoption) {
   "usage: %s [options] [script [args]]\n"
   "Available options are:\n"
   "  -e stat   execute string 'stat'\n"
+  "  -jon      compile code that runs often (default)\n"
+  "  -joff     only interpret\n"
+  "  -jalways  compile every function on first use\n"
   "  -i        enter interactive mode after executing 'script'\n"
   "  -l mod    require library 'mod' into global 'mod'\n"
   "  -l g=mod  require library 'mod' into global 'g'\n"
@@ -286,6 +290,18 @@ static int handle_script (lua_State *L, char **argv) {
 #define has_E		16	/* -E */
 
 
+/* tam-moon: how '-j' or TAM_MOON_JIT asked for the JIT to run, or -1 */
+static int jitmode = -1;
+
+static int setjitmode (const char *name) {
+  if (strcmp(name, "off") == 0) jitmode = TMJ_MODE_OFF;
+  else if (strcmp(name, "on") == 0) jitmode = TMJ_MODE_ON;
+  else if (strcmp(name, "always") == 0) jitmode = TMJ_MODE_ALWAYS;
+  else return 0;
+  return 1;
+}
+
+
 /*
 ** Traverses all arguments from 'argv', returning a mask with those
 ** needed before running any Lua code or an error code if it finds any
@@ -325,6 +341,10 @@ static int collectargs (char **argv, int *first) {
         if (argv[i][2] != '\0')  /* extra characters? */
           return has_error;  /* invalid option */
         args |= has_E;
+        break;
+      case 'j':  /* tam-moon: '-jon', '-joff' or '-jalways' */
+        if (!setjitmode(argv[i] + 2))
+          return has_error;
         break;
       case 'W':
         if (argv[i][2] != '\0')  /* extra characters? */
@@ -756,6 +776,13 @@ static int pmain (lua_State *L) {
   else
     l_getenv = &getenv;
   luai_openlibs(L);  /* open standard libraries */
+  luaL_requiref(L, "jit", tmj_openlib, 1);  /* tam-moon */
+  lua_pop(L, 1);
+  if (jitmode < 0 && !(args & has_E)) {
+    const char *mode = getenv("TAM_MOON_JIT");
+    if (mode != NULL) setjitmode(mode);
+  }
+  if (jitmode >= 0) tmj_setmode(L, jitmode);
   createargtable(L, argv, argc, script);  /* create table 'arg' */
   lua_gc(L, LUA_GCRESTART);  /* start GC... */
   lua_gc(L, LUA_GCGEN);  /* ...in generational mode */

@@ -33,11 +33,16 @@ LUA_PATHS = -DLUA_PATH_DEFAULT='"/usr/local/share/lua/5.5/?.lua;/usr/local/share
 CPPFLAGS += -DTAM_MOON_VERSION='"$(VERSION)"' -DLUA_USE_LINUX -Isrc/lua -Isrc
 # Lua keeps its upstream language standard and flags.
 LUA_CFLAGS = -std=c99 -Wall -Wextra $(OPT) -fno-stack-protector -fno-common $(EXTRA)
+# Our own C follows the Tamlinux C standard.
+JIT_CFLAGS = -std=c17 -D_DEFAULT_SOURCE -Wall -Wextra -Wpedantic $(OPT) -fno-common $(EXTRA)
 LDFLAGS += -Wl,-E $(EXTRA)
 LIBS = -lm -ldl
 
 LUA_OBJS := $(patsubst src/lua/%.c,$(B)/lua/%.o,$(wildcard src/lua/*.c))
-OBJS = $(LUA_OBJS)
+JIT_OBJS = $(B)/jit/tmj.o $(B)/jit/tmj_helpers.o $(B)/jit/tmj_x64.o
+OBJS = $(LUA_OBJS) $(JIT_OBJS)
+# A plain Lua, built first, runs DynASM.
+HOST_OBJS := $(patsubst src/lua/%.c,$(B)/host/%.o,$(filter-out src/lua/ltests.c,$(wildcard src/lua/*.c))) $(B)/host/tmj.o
 
 .PHONY: all _all test _test sanitize _sanitize bench _bench install _install \
 	uninstall _uninstall clean _clean binary
@@ -57,16 +62,41 @@ $(B)/lua/%.o: src/lua/%.c Makefile VERSION
 	@mkdir -p $(@D)
 	$(CC) $(LUA_CFLAGS) $(CPPFLAGS) $(LUA_PATHS) -MMD -MP -c -o $@ $<
 
+$(B)/jit/%.o: src/jit/%.c Makefile VERSION
+	@mkdir -p $(@D)
+	$(CC) $(JIT_CFLAGS) $(CPPFLAGS) -MMD -MP -c -o $@ $<
+
+$(B)/jit/tmj_x64.o: $(B)/jit/tmj_x64.c Makefile
+	$(CC) $(JIT_CFLAGS) -Wno-unused-function $(CPPFLAGS) -MMD -MP -c -o $@ $<
+
+$(B)/jit/tmj_x64.c: src/jit/tmj_x64.dasc $(wildcard src/dynasm/*.lua) $(B)/host/lua
+	@mkdir -p $(@D)
+	LUA_PATH="src/dynasm/?.lua" $(B)/host/lua src/dynasm/dynasm.lua -o $@ $<
+
+$(B)/host/lua: $(HOST_OBJS)
+	$(CC) -Wl,-E -o $@ $(HOST_OBJS) $(LIBS)
+
+$(B)/host/%.o: src/lua/%.c Makefile VERSION
+	@mkdir -p $(@D)
+	$(CC) -std=c99 -O1 -DTMJ_DISABLE -DTAM_MOON_VERSION='"$(VERSION)"' -DLUA_USE_LINUX -Isrc/lua -Isrc -MMD -MP -c -o $@ $<
+
+$(B)/host/tmj.o: src/jit/tmj.c Makefile VERSION
+	@mkdir -p $(@D)
+	$(CC) -std=c17 -O1 -DTMJ_DISABLE -DTAM_MOON_VERSION='"$(VERSION)"' -Isrc/lua -Isrc -MMD -MP -c -o $@ $<
+
 test:
 	+@$(RUN_SESSION) "tam-moon: test" $(MAKE) --no-print-directory _test
 
 _test:
 	+@$(RUN_STAGE) "Build tam-moon" $(MAKE) --no-print-directory binary
-	@$(RUN_STAGE) "Official Lua tests" sh tests/official.sh $(B)/tam-moon
+	@$(RUN_STAGE) "Official tests, JIT off" sh tests/official.sh $(B)/tam-moon off
+	@$(RUN_STAGE) "Official tests, JIT on" sh tests/official.sh $(B)/tam-moon on
+	@$(RUN_STAGE) "Official tests, JIT always" sh tests/official.sh $(B)/tam-moon always
+	@$(RUN_STAGE) "Compare JIT modes" sh tests/compare.sh $(B)/tam-moon tests/luna
 
 # ltests.h turns on Lua's assertions and internal test library, and moves
 # the stack and collects garbage at every opportunity.
-CHECK_OPT = -O1 -g -DLUAI_ASSERT
+CHECK_OPT = -O1 -g
 ifeq ($(CHECK),1)
 CPPFLAGS += -DLUA_USER_H='"ltests.h"'
 endif
@@ -77,9 +107,10 @@ sanitize:
 
 _sanitize:
 	+@$(RUN_STAGE) "Build with assertions" $(MAKE) --no-print-directory B=build/check CHECK=1 OPT="$(CHECK_OPT)" binary
-	@$(RUN_STAGE) "Official tests with assertions" sh tests/official.sh build/check/tam-moon
-	+@$(RUN_STAGE) "Build with sanitizers" $(MAKE) --no-print-directory B=build/san OPT="$(CHECK_OPT)" EXTRA="$(SAN)" binary
-	@$(RUN_STAGE) "Official tests with sanitizers" sh tests/official.sh build/san/tam-moon
+	@$(RUN_STAGE) "Assertions, JIT on" sh tests/official.sh build/check/tam-moon on
+	@$(RUN_STAGE) "Assertions, JIT always" sh tests/official.sh build/check/tam-moon always
+	+@$(RUN_STAGE) "Build with sanitizers" $(MAKE) --no-print-directory B=build/san OPT="$(CHECK_OPT) -DLUAI_ASSERT" EXTRA="$(SAN)" binary
+	@$(RUN_STAGE) "Sanitizers, JIT always" sh tests/official.sh build/san/tam-moon always
 
 bench:
 	+@$(RUN_SESSION) "tam-moon: bench" $(MAKE) --no-print-directory _bench
@@ -107,4 +138,4 @@ clean:
 _clean:
 	@$(RUN_STAGE) "Remove build output" rm -rf build
 
--include $(OBJS:.o=.d)
+-include $(OBJS:.o=.d) $(HOST_OBJS:.o=.d)

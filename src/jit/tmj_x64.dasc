@@ -1,0 +1,1518 @@
+/*
+ * The x86-64 code generator.
+ *
+ * Each bytecode instruction becomes machine code that reads and writes the
+ * same stack slots the interpreter uses. The common case is inline. Rare
+ * cases go to the .cold section, which calls a helper from tmj_helpers.c.
+ * DynASM turns the lines starting with | into code; see arch/jit.md.
+ */
+
+#include "jit/tmj.h"
+
+#if TMJ_ENABLED
+
+#include <stdlib.h>
+#include <string.h>
+
+#include "jit/tmj_int.h"
+
+#include "lfunc.h"
+#include "lgc.h"
+#include "lobject.h"
+#include "lopcodes.h"
+#include "lstate.h"
+#include "ltable.h"
+#include "lvm.h"
+
+#define DASM_FDEF static
+#define DASM_CHECKS 1
+#include "dynasm/dasm_proto.h"
+#include "dynasm/dasm_x86.h"
+
+|.arch x64
+|.section code, cold
+|.actionlist tmj_actions
+|.globals TMJ_G_
+
+/* Registers that keep their meaning everywhere in compiled code. All are
+ * callee-saved, so calls into C preserve them. */
+|.define BASE, rbx        // first slot of the current frame
+|.define L, r12           // lua_State
+|.define CI, r13          // current CallInfo
+|.define CL, r14          // current closure
+|.define CELLS, r15       // this function's TmjCells
+|.define FRAMESIZE, 40
+
+#define SLOT(r) ((int)(r) * (int)sizeof(StackValue))
+#define TAG(r) (SLOT(r) + (int)offsetof(TValue, tt_))
+#define CELL(n) ((int)(n) * (int)sizeof(TmjCell))
+
+#define T_INT LUA_VNUMINT
+#define T_FLT LUA_VNUMFLT
+#define T_TAB ctb(LUA_VTABLE)
+#define T_SHR ctb(LUA_VSHRSTR)
+
+#define OFS_HOOKMASK ((int)offsetof(lua_State, hookmask))
+#define OFS_TRAP ((int)offsetof(CallInfo, u.l.trap))
+#define OFS_JITRET ((int)offsetof(CallInfo, u.l.jitret))
+#define ARRTAG ((int)sizeof(unsigned))   /* tags start after the hint */
+
+_Static_assert(sizeof(StackValue) == 16, "stack slots are 16 bytes");
+_Static_assert(sizeof(Value) == 8, "values are 8 bytes");
+_Static_assert(sizeof(l_signalT) == 4, "trap is tested as 32 bits");
+_Static_assert(offsetof(Node, u.value_) == 0, "node value comes first");
+_Static_assert(LUA_VNIL == 0, "nil's tag is zero");
+
+typedef struct Ctx {
+    dasm_State *D;
+    const Proto *p;
+    const Instruction *code;
+    int n;          /* instructions */
+    int ncells;
+    int broken;     /* met something we cannot compile */
+    uint8_t *skip;  /* instructions another one already covered */
+    uint8_t *entry; /* instructions the interpreter may enter at */
+} Ctx;
+
+#define Dst &C->D
+
+/* Labels: 0..n for instructions, then n+1.. for their entry stubs. */
+#define ENTRY(C, pc) ((C)->n + 1 + (pc))
+
+/* ------------------------------------------------------------------ */
+
+|.macro callc, fn
+|  mov64 rax, (uintptr_t)(fn)
+|  call rax
+|.endmacro
+
+|.macro reloadbase
+|  mov BASE, [CI + offsetof(CallInfo, func)]
+|  add BASE, sizeof(StackValue)
+|.endmacro
+
+/* Call helper fn(L, pc). The stack may have moved afterwards. */
+static void helper(Ctx *C, int pc, void (*fn)(void)) {
+    |  mov rdi, L
+    |  mov64 rsi, (uintptr_t)(C->code + pc)
+    |  callc fn
+}
+#define HELPER(C, pc, fn) helper(C, pc, (void (*)(void))(fn))
+
+static void helper_reload(Ctx *C, int pc, void (*fn)(void)) {
+    helper(C, pc, fn);
+    |  reloadbase
+}
+#define HELPER_RELOAD(C, pc, fn) helper_reload(C, pc, (void (*)(void))(fn))
+
+static void helper_cell(Ctx *C, int pc, int cell, void (*fn)(void)) {
+    |  lea rdx, [CELLS + CELL(cell)]
+    helper_reload(C, pc, fn);
+}
+#define HELPER_CELL(C, pc, cell, fn) \
+    helper_cell(C, pc, cell, (void (*)(void))(fn))
+
+/* Leave for the interpreter if hooks were set, else go on at label. Emits
+ * the test here and the rest in .cold. Uses local label 9. */
+static void trapcheck(Ctx *C, int next, int label) {
+    |  cmp dword [CI + OFS_TRAP], 0
+    |  jne >9
+    |.cold
+    |9:
+    |  mov rdi, L
+    |  mov64 rsi, (uintptr_t)(C->code + next)
+    |  callc tmj_h_trap
+    |  test eax, eax
+    |  jz =>label
+    |  mov eax, TMJ_RESUME
+    |  jmp ->exit
+    |.code
+}
+
+/* rax = value, ecx = tag of a register. */
+static void load(Ctx *C, int r) {
+    |  mov rax, [BASE + SLOT(r)]
+    |  movzx ecx, byte [BASE + TAG(r)]
+}
+
+static void store(Ctx *C, int r) {
+    |  mov [BASE + SLOT(r)], rax
+    |  mov byte [BASE + TAG(r)], cl
+}
+
+/* Put 64 bits in rax the short way. */
+static void loadimm(Ctx *C, uint64_t v) {
+    if (v == 0) {
+        |  xor eax, eax
+    } else if (v <= 0xffffffffu) {
+        |  mov eax, (uint32_t)v
+    } else {
+        |  mov64 rax, v
+    }
+}
+
+static uint64_t bits(const TValue *k) {
+    uint64_t v;
+    memcpy(&v, &k->value_, sizeof v);
+    return v;
+}
+
+static int fits32(lua_Integer v) {
+    return v >= INT32_MIN && v <= INT32_MAX;
+}
+
+static void loadconst(Ctx *C, const TValue *k, int r) {
+    if (!ttisnil(k) && !ttisboolean(k)) {
+        loadimm(C, bits(k));
+        |  mov [BASE + SLOT(r)], rax
+    }
+    |  mov byte [BASE + TAG(r)], rawtt(k)
+}
+
+/* A number operand: a register, or a constant. */
+typedef struct Opnd {
+    int reg;             /* -1 for a constant */
+    const TValue *k;
+    TValue imm;
+} Opnd;
+
+static void opreg(Opnd *o, int r) {
+    o->reg = r;
+    o->k = NULL;
+}
+
+static void opconst(Opnd *o, const TValue *k) {
+    o->reg = -1;
+    o->k = k;
+}
+
+static void opimm(Opnd *o, lua_Integer v) {
+    o->reg = -1;
+    setivalue(&o->imm, v);
+    o->k = &o->imm;
+}
+
+/* xmm0 or xmm1 = the operand as a float; to label 3 if not a number. */
+static void loadnum(Ctx *C, const Opnd *o, int x) {
+    if (o->reg < 0) {
+        lua_Number n = ttisinteger(o->k) ? cast_num(ivalue(o->k))
+                                         : fltvalue(o->k);
+        uint64_t v;
+        memcpy(&v, &n, sizeof v);
+        loadimm(C, v);
+        |  movq xmm(x), rax
+        return;
+    }
+    |  cmp byte [BASE + TAG(o->reg)], T_FLT
+    |  jne >7
+    |  movsd xmm(x), qword [BASE + SLOT(o->reg)]
+    |  jmp >8
+    |7:
+    |  cmp byte [BASE + TAG(o->reg)], T_INT
+    |  jne >3
+    |  xorps xmm(x), xmm(x)
+    |  cvtsi2sd xmm(x), qword [BASE + SLOT(o->reg)]
+    |8:
+}
+
+enum { A_ADD, A_SUB, A_MUL, A_MOD, A_POW, A_DIV, A_IDIV };
+
+static void fltop(Ctx *C, int op) {
+    switch (op) {
+    case A_ADD:
+        |  addsd xmm0, xmm1
+        break;
+    case A_SUB:
+        |  subsd xmm0, xmm1
+        break;
+    case A_MUL:
+        |  mulsd xmm0, xmm1
+        break;
+    default:
+        |  divsd xmm0, xmm1
+        break;
+    }
+}
+
+/* The MMBIN after an arithmetic instruction runs only when the operands
+ * were not numbers. Emit it out of line. The caller is in .cold. */
+static void mmbin(Ctx *C, int pc) {
+    HELPER_RELOAD(C, pc + 1, tmj_h_mmbin);
+    |  jmp =>pc + 2
+    C->skip[pc + 1] = 1;
+}
+
+static void arith_int(Ctx *C, int op, const Opnd *c) {
+    /* rax = first operand; leaves the result in rax */
+    if (c->reg >= 0) {
+        switch (op) {
+        case A_ADD:
+            |  add rax, [BASE + SLOT(c->reg)]
+            break;
+        case A_SUB:
+            |  sub rax, [BASE + SLOT(c->reg)]
+            break;
+        default:
+            |  imul rax, [BASE + SLOT(c->reg)]
+            break;
+        }
+        return;
+    }
+    if (!fits32(ivalue(c->k))) {
+        |  mov64 rcx, (uint64_t)ivalue(c->k)
+        switch (op) {
+        case A_ADD:
+            |  add rax, rcx
+            break;
+        case A_SUB:
+            |  sub rax, rcx
+            break;
+        default:
+            |  imul rax, rcx
+            break;
+        }
+        return;
+    }
+    switch (op) {
+    case A_ADD:
+        |  add rax, (int32_t)ivalue(c->k)
+        break;
+    case A_SUB:
+        |  sub rax, (int32_t)ivalue(c->k)
+        break;
+    default:
+        |  imul rax, rax, (int32_t)ivalue(c->k)
+        break;
+    }
+}
+
+/* + - * and / */
+static void arith(Ctx *C, int pc, int op, const Opnd *b, const Opnd *c) {
+    int a = GETARG_A(C->code[pc]);
+    int ints = op != A_DIV && (c->reg >= 0 || ttisinteger(c->k));
+
+    if (ints) {
+        |  cmp byte [BASE + TAG(b->reg)], T_INT
+        |  jne >1
+        if (c->reg >= 0) {
+            |  cmp byte [BASE + TAG(c->reg)], T_INT
+            |  jne >1
+        }
+        |  mov rax, [BASE + SLOT(b->reg)]
+        arith_int(C, op, c);
+        |  mov [BASE + SLOT(a)], rax
+        |  mov byte [BASE + TAG(a)], T_INT
+        |.cold
+        |1:
+    }
+    loadnum(C, b, 0);
+    loadnum(C, c, 1);
+    fltop(C, op);
+    |  movsd qword [BASE + SLOT(a)], xmm0
+    |  mov byte [BASE + TAG(a)], T_FLT
+    if (ints) {
+        |  jmp =>pc + 2
+    } else {
+        |.cold
+    }
+    |3:
+    mmbin(C, pc);
+    |.code
+}
+
+/* % and // by an integer constant other than 0 and -1 */
+static void divmod(Ctx *C, int pc, int op, int rb, lua_Integer k) {
+    int a = GETARG_A(C->code[pc]);
+
+    |  cmp byte [BASE + TAG(rb)], T_INT
+    |  jne >1
+    |  mov rax, [BASE + SLOT(rb)]
+    if (k > 0 && (k & (k - 1)) == 0) {   /* a power of two */
+        if (op == A_IDIV) {
+            |  sar rax, (int)__builtin_ctzll((unsigned long long)k)
+        } else if (fits32(k - 1)) {
+            |  and rax, (int32_t)(k - 1)
+        } else {
+            |  mov64 rcx, (uint64_t)(k - 1)
+            |  and rax, rcx
+        }
+    } else {
+        |  mov64 rcx, (uint64_t)k
+        |  cqo
+        |  idiv rcx
+        /* C rounds toward zero, Lua toward minus infinity */
+        |  test rdx, rdx
+        |  jz >2
+        |  mov rsi, rdx
+        |  xor rsi, rcx
+        |  jns >2
+        if (op == A_IDIV) {
+            |  sub rax, 1
+        } else {
+            |  add rdx, rcx
+        }
+        |2:
+        if (op == A_MOD) {
+            |  mov rax, rdx
+        }
+    }
+    |  mov [BASE + SLOT(a)], rax
+    |  mov byte [BASE + TAG(a)], T_INT
+    |.cold
+    |1:
+    HELPER(C, pc, tmj_h_arith);
+    |  test eax, eax
+    |  jnz =>pc + 2
+    mmbin(C, pc);
+    |.code
+}
+
+/* Arithmetic with no inline case. */
+static void arith_slow(Ctx *C, int pc) {
+    HELPER(C, pc, tmj_h_arith);
+    |  test eax, eax
+    |  jz >1
+    |.cold
+    |1:
+    mmbin(C, pc);
+    |.code
+}
+
+static void square(Ctx *C, int pc, int rb) {
+    Opnd b;
+
+    opreg(&b, rb);
+    loadnum(C, &b, 0);
+    |  mulsd xmm0, xmm0
+    |  movsd qword [BASE + SLOT(GETARG_A(C->code[pc]))], xmm0
+    |  mov byte [BASE + TAG(GETARG_A(C->code[pc]))], T_FLT
+    |.cold
+    |3:
+    mmbin(C, pc);
+    |.code
+}
+
+/* & | ~ with integer operands */
+static void bitwise(Ctx *C, int pc, int op, int rb, const Opnd *c) {
+    int a = GETARG_A(C->code[pc]);
+
+    if (c->reg < 0 && !ttisinteger(c->k)) {
+        arith_slow(C, pc);
+        return;
+    }
+    |  cmp byte [BASE + TAG(rb)], T_INT
+    |  jne >1
+    if (c->reg >= 0) {
+        |  cmp byte [BASE + TAG(c->reg)], T_INT
+        |  jne >1
+        |  mov rcx, [BASE + SLOT(c->reg)]
+    } else {
+        |  mov64 rcx, (uint64_t)ivalue(c->k)
+    }
+    switch (op) {
+    case OP_BAND:
+        |  and rcx, [BASE + SLOT(rb)]
+        break;
+    case OP_BOR:
+        |  or rcx, [BASE + SLOT(rb)]
+        break;
+    default:
+        |  xor rcx, [BASE + SLOT(rb)]
+        break;
+    }
+    |  mov [BASE + SLOT(a)], rcx
+    |  mov byte [BASE + TAG(a)], T_INT
+    |.cold
+    |1:
+    HELPER(C, pc, tmj_h_arith);
+    |  test eax, eax
+    |  jnz =>pc + 2
+    mmbin(C, pc);
+    |.code
+}
+
+/* Shifts whose count is in a register or a constant. Counts outside 0..63
+ * go to the helper. */
+static void shift(Ctx *C, int pc) {
+    Instruction i = C->code[pc];
+    int a = GETARG_A(i);
+    int b = GETARG_B(i);
+    OpCode op = GET_OPCODE(i);
+
+    |  cmp byte [BASE + TAG(b)], T_INT
+    |  jne >1
+    if (op == OP_SHRI) {
+        int s = GETARG_sC(i);
+        |  mov rax, [BASE + SLOT(b)]
+        if (s > 63 || s < -63) {
+            |  xor eax, eax
+        } else if (s >= 0) {
+            |  shr rax, s
+        } else {
+            |  shl rax, -s
+        }
+    } else {
+        if (op == OP_SHLI) {
+            |  mov rcx, [BASE + SLOT(b)]
+            |  mov rax, GETARG_sC(i)
+        } else {
+            |  cmp byte [BASE + TAG(GETARG_C(i))], T_INT
+            |  jne >1
+            |  mov rcx, [BASE + SLOT(GETARG_C(i))]
+            |  mov rax, [BASE + SLOT(b)]
+        }
+        |  cmp rcx, 63
+        |  ja >1
+        if (op == OP_SHR) {
+            |  shr rax, cl
+        } else {
+            |  shl rax, cl
+        }
+    }
+    |  mov [BASE + SLOT(a)], rax
+    |  mov byte [BASE + TAG(a)], T_INT
+    |.cold
+    |1:
+    HELPER(C, pc, tmj_h_arith);
+    |  test eax, eax
+    |  jnz =>pc + 2
+    mmbin(C, pc);
+    |.code
+}
+
+/* ------------------------------------------------------------------ */
+
+/*
+ * Conditional instructions. The next instruction is always a JMP, taken
+ * when the condition equals k. A forward JMP is folded into our branch. A
+ * backward one is a loop's end and is emitted after us, with its check
+ * for hooks.
+ */
+typedef struct Branch {
+    int k;
+    int yes;    /* label when the condition equals k */
+    int no;     /* label when it does not */
+    int back;
+} Branch;
+
+static Branch branch(Ctx *C, int pc, int k) {
+    Branch br;
+    int sj = GETARG_sJ(C->code[pc + 1]);
+
+    br.k = k;
+    br.no = pc + 2;
+    br.back = sj < 0;
+    br.yes = br.back ? pc + 1 : pc + 2 + sj;
+    if (!br.back) {
+        C->skip[pc + 1] = 1;
+    }
+    return br;
+}
+
+/* After the hot path's last conditional jump to br.yes. */
+static void branch_end(Ctx *C, const Branch *br) {
+    if (br->back) {
+        |  jmp =>br->no
+    }
+}
+
+/* Branch on a helper's result in eax. */
+static void branch_eax(Ctx *C, const Branch *br) {
+    |  test eax, eax
+    if (br->k) {
+        |  jnz =>br->yes
+    } else {
+        |  jz =>br->yes
+    }
+    |  jmp =>br->no
+}
+
+enum { C_LT, C_LE, C_GT, C_GE, C_EQ };
+
+static void branch_int(Ctx *C, const Branch *br, int cc) {
+    if (!br->k) {   /* the opposite condition */
+        static const uint8_t inverse[] = {C_GE, C_GT, C_LE, C_LT};
+        if (cc == C_EQ) {
+            |  jne =>br->yes
+            return;
+        }
+        cc = inverse[cc];
+    }
+    switch (cc) {
+    case C_LT:
+        |  jl =>br->yes
+        break;
+    case C_LE:
+        |  jle =>br->yes
+        break;
+    case C_GT:
+        |  jg =>br->yes
+        break;
+    case C_GE:
+        |  jge =>br->yes
+        break;
+    default:
+        |  je =>br->yes
+        break;
+    }
+}
+
+/* Compare xmm0 with xmm1. NaN makes every comparison false. */
+static void branch_flt(Ctx *C, const Branch *br, int cc) {
+    switch (cc) {
+    case C_LT: case C_LE:
+        |  ucomisd xmm1, xmm0
+        break;
+    default:
+        |  ucomisd xmm0, xmm1
+        break;
+    }
+    if (cc == C_EQ) {
+        if (br->k) {
+            |  jp =>br->no
+            |  je =>br->yes
+        } else {
+            |  jp =>br->yes
+            |  jne =>br->yes
+        }
+    } else if (cc == C_LT || cc == C_GT) {
+        if (br->k) {
+            |  ja =>br->yes
+        } else {
+            |  jbe =>br->yes
+        }
+    } else {
+        if (br->k) {
+            |  jae =>br->yes
+        } else {
+            |  jb =>br->yes
+        }
+    }
+}
+
+/* < and <= between registers, and the four with a small constant */
+static void order(Ctx *C, int pc, int cc, const Opnd *a, const Opnd *b) {
+    Branch br = branch(C, pc, GETARG_k(C->code[pc]));
+
+    |  cmp byte [BASE + TAG(a->reg)], T_INT
+    |  jne >1
+    if (b->reg >= 0) {
+        |  cmp byte [BASE + TAG(b->reg)], T_INT
+        |  jne >1
+        |  mov rax, [BASE + SLOT(a->reg)]
+        |  cmp rax, [BASE + SLOT(b->reg)]
+    } else {
+        |  cmp qword [BASE + SLOT(a->reg)], (int32_t)ivalue(b->k)
+    }
+    branch_int(C, &br, cc);
+    branch_end(C, &br);
+    |.cold
+    |1:
+    if (b->reg >= 0) {
+        /* An int and a float compare exactly only in C: converting a
+           large int to a float would round it. */
+        |  cmp byte [BASE + TAG(a->reg)], T_FLT
+        |  jne >3
+        |  cmp byte [BASE + TAG(b->reg)], T_FLT
+        |  jne >3
+        |  movsd xmm0, qword [BASE + SLOT(a->reg)]
+        |  movsd xmm1, qword [BASE + SLOT(b->reg)]
+    } else {
+        |  cmp byte [BASE + TAG(a->reg)], T_FLT
+        |  jne >3
+        |  movsd xmm0, qword [BASE + SLOT(a->reg)]
+        loadnum(C, b, 1);
+    }
+    branch_flt(C, &br, cc);
+    |  jmp =>br.no
+    |3:
+    HELPER_RELOAD(C, pc, tmj_h_compare);
+    branch_eax(C, &br);
+    |.code
+}
+
+static void eq_reg(Ctx *C, int pc, int a, int b) {
+    Branch br = branch(C, pc, GETARG_k(C->code[pc]));
+
+    |  movzx eax, byte [BASE + TAG(a)]
+    |  cmp al, byte [BASE + TAG(b)]
+    |  jne >1
+    |  cmp al, T_INT
+    |  je >2
+    |  cmp al, T_SHR
+    |  jne >1
+    |2:
+    |  mov rax, [BASE + SLOT(a)]
+    |  cmp rax, [BASE + SLOT(b)]
+    branch_int(C, &br, C_EQ);
+    branch_end(C, &br);
+    |.cold
+    |1:
+    HELPER_RELOAD(C, pc, tmj_h_compare);
+    branch_eax(C, &br);
+    |.code
+}
+
+static void eq_const(Ctx *C, int pc, int a, const TValue *k) {
+    Branch br = branch(C, pc, GETARG_k(C->code[pc]));
+    int other = br.k ? br.no : br.yes;   /* where "not equal" goes */
+
+    if (ttisnil(k) || ttisboolean(k)) {
+        |  cmp byte [BASE + TAG(a)], rawtt(k)
+        branch_int(C, &br, C_EQ);
+        branch_end(C, &br);
+    } else if (ttisshrstring(k) || ttisinteger(k)) {
+        |  cmp byte [BASE + TAG(a)], rawtt(k)
+        |  jne >1
+        if (ttisinteger(k) && fits32(ivalue(k))) {
+            |  cmp qword [BASE + SLOT(a)], (int32_t)ivalue(k)
+        } else {
+            |  mov64 rax, bits(k)
+            |  cmp [BASE + SLOT(a)], rax
+        }
+        branch_int(C, &br, C_EQ);
+        branch_end(C, &br);
+        |.cold
+        |1:
+        if (ttisinteger(k)) {
+            Opnd c;
+            |  cmp byte [BASE + TAG(a)], T_FLT
+            |  jne =>other
+            opconst(&c, k);
+            if (GET_OPCODE(C->code[pc]) == OP_EQI) {
+                |  movsd xmm0, qword [BASE + SLOT(a)]
+                loadnum(C, &c, 1);
+                branch_flt(C, &br, C_EQ);
+                |  jmp =>br.no
+            } else {   /* it may not have an exact float value */
+                HELPER_RELOAD(C, pc, tmj_h_compare);
+                branch_eax(C, &br);
+            }
+        } else {
+            |  jmp =>other
+        }
+        |.code
+    } else {
+        HELPER_RELOAD(C, pc, tmj_h_compare);
+        |  test eax, eax
+        if (br.k) {
+            |  jnz =>br.yes
+        } else {
+            |  jz =>br.yes
+        }
+        branch_end(C, &br);
+    }
+}
+
+/* ecx = tag. Jump to label if the value is false or nil (want 0), or if
+ * it is neither (want 1). Falls through otherwise. */
+static void jump_truth(Ctx *C, int want, int label) {
+    if (want) {
+        |  test cl, 0x0f
+        |  jz >4
+        |  cmp cl, LUA_VFALSE
+        |  jne =>label
+        |4:
+    } else {
+        |  test cl, 0x0f
+        |  jz =>label
+        |  cmp cl, LUA_VFALSE
+        |  je =>label
+    }
+}
+
+static void test(Ctx *C, int pc) {
+    Instruction i = C->code[pc];
+    Branch br = branch(C, pc, GETARG_k(i));
+
+    |  movzx ecx, byte [BASE + TAG(GETARG_A(i))]
+    jump_truth(C, br.k, br.yes);
+    branch_end(C, &br);
+}
+
+static void testset(Ctx *C, int pc) {
+    Instruction i = C->code[pc];
+    Branch br = branch(C, pc, GETARG_k(i));
+
+    load(C, GETARG_B(i));
+    jump_truth(C, !br.k, br.no);
+    store(C, GETARG_A(i));
+    if (!br.back) {
+        |  jmp =>br.yes
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Tables. Each takes the table in rax and goes to label 1 to give up. */
+
+/* Copy the array element with index rcx (from 0) to register a. */
+static void arrayget(Ctx *C, int a) {
+    |  mov edx, [rax + offsetof(Table, asize)]
+    |  cmp rcx, rdx
+    |  jae >1
+    |  mov rdx, [rax + offsetof(Table, array)]
+    |  movzx r10d, byte [rdx + rcx + ARRTAG]
+    |  test r10d, 0x0f
+    |  jz >1
+    |  neg rcx
+    |  mov rdx, [rdx + rcx*8 - 8]
+    |  mov [BASE + SLOT(a)], rdx
+    |  mov byte [BASE + TAG(a)], r10b
+}
+
+/* r8 = value and r9d = tag of the value to store. */
+static void loadrkc(Ctx *C, Instruction i) {
+    if (TESTARG_k(i)) {
+        const TValue *k = C->p->k + GETARG_C(i);
+        |  mov64 r8, bits(k)
+        |  mov r9d, rawtt(k)
+    } else {
+        |  mov r8, [BASE + SLOT(GETARG_C(i))]
+        |  movzx r9d, byte [BASE + TAG(GETARG_C(i))]
+    }
+}
+
+/* Table rax now refers to the value in r8, r9. Uses labels 5 and 6. */
+static void barrier(Ctx *C, Instruction i) {
+    if (TESTARG_k(i) && !iscollectable(C->p->k + GETARG_C(i))) {
+        return;
+    }
+    |  test r9b, BIT_ISCOLLECTABLE
+    |  jz >5
+    |  test byte [rax + offsetof(GCObject, marked)], bitmask(BLACKBIT)
+    |  jnz >6
+    |5:
+    |.cold
+    |6:
+    |  test byte [r8 + offsetof(GCObject, marked)], WHITEBITS
+    |  jz <5
+    |  mov rdi, L
+    |  mov rsi, rax
+    |  callc tmj_h_barrierback
+    |  jmp <5
+    |.code
+}
+
+/* Store into the array element with index rcx (from 0). */
+static void arrayset(Ctx *C, Instruction i) {
+    |  mov edx, [rax + offsetof(Table, asize)]
+    |  cmp rcx, rdx
+    |  jae >1
+    |  mov rdx, [rax + offsetof(Table, array)]
+    |  test byte [rdx + rcx + ARRTAG], 0x0f
+    |  jnz >2
+    |  cmp qword [rax + offsetof(Table, metatable)], 0
+    |  jne >1
+    |2:
+    loadrkc(C, i);
+    |  mov byte [rdx + rcx + ARRTAG], r9b
+    |  neg rcx
+    |  mov [rdx + rcx*8 - 8], r8
+    barrier(C, i);
+}
+
+/* rcx = the node that held key last time, if it still does and has a
+ * value; edx = the value's tag. */
+static void findfield(Ctx *C, const TValue *key, int cell) {
+    |  movzx edx, byte [rax + offsetof(Table, lsizenode)]
+    |  mov ecx, [CELLS + CELL(cell) + offsetof(TmjCell, node)]
+    |  cmp dl, byte [CELLS + CELL(cell) + offsetof(TmjCell, lsize)]
+    |  jne >1
+    |  add rcx, [rax + offsetof(Table, node)]
+    |  mov64 rdx, bits(key)
+    |  cmp [rcx + offsetof(Node, u.key_val)], rdx
+    |  jne >1
+    |  cmp byte [rcx + offsetof(Node, u.key_tt)], T_SHR
+    |  jne >1
+    |  movzx edx, byte [rcx + offsetof(Node, u.tt_)]
+    |  test dl, 0x0f
+    |  jz >1
+}
+
+static void getfield(Ctx *C, int a, const TValue *key, int cell) {
+    findfield(C, key, cell);
+    |  mov rcx, [rcx]
+    |  mov [BASE + SLOT(a)], rcx
+    |  mov byte [BASE + TAG(a)], dl
+}
+
+static void setfield(Ctx *C, Instruction i, const TValue *key, int cell) {
+    findfield(C, key, cell);
+    loadrkc(C, i);
+    |  mov [rcx], r8
+    |  mov byte [rcx + offsetof(Node, u.tt_)], r9b
+    barrier(C, i);
+}
+
+/* rax = the table in register r. */
+static void loadtable(Ctx *C, int r) {
+    |  cmp byte [BASE + TAG(r)], T_TAB
+    |  jne >1
+    |  mov rax, [BASE + SLOT(r)]
+}
+
+/* rax = the table in upvalue n. */
+static void loadtabup(Ctx *C, int n) {
+    |  mov rax, [CL + offsetof(LClosure, upvals) + 8 * n]
+    |  mov rax, [rax + offsetof(UpVal, v.p)]
+    |  cmp byte [rax + offsetof(TValue, tt_)], T_TAB
+    |  jne >1
+    |  mov rax, [rax]
+}
+
+/* ------------------------------------------------------------------ */
+
+/* Continue at the address in rax, in the frame L->ci. */
+static void jump_frame(Ctx *C) {
+    |  mov CI, [L + offsetof(lua_State, ci)]
+    |  jmp rax
+}
+
+static void call(Ctx *C, int pc) {
+    /* Where the callee should return to, if it is a Lua function. */
+    |  lea rax, [=>ENTRY(C, pc + 1)]
+    |  mov [CI + OFS_JITRET], rax
+    HELPER(C, pc, tmj_h_call);
+    |  test rax, rax
+    |  jnz >1
+    |  reloadbase
+    trapcheck(C, pc + 1, pc + 1);
+    |.cold
+    |1:
+    jump_frame(C);
+    |.code
+}
+
+/* RETURN0 and RETURN1 */
+static void ret(Ctx *C, int pc) {
+    Instruction i = C->code[pc];
+    int one = GET_OPCODE(i) == OP_RETURN1;
+
+    |  cmp dword [L + OFS_HOOKMASK], 0
+    |  jne >1
+    |  mov eax, [CI + offsetof(CallInfo, callstatus)]
+    |  cmp al, 2              // results wanted, plus 1; 0 for all
+    |  ja >1
+    if (one) {
+        |  lea rsi, [BASE - sizeof(StackValue)]
+        |  cmp al, 1
+        |  je >2
+        |  mov rcx, [BASE + SLOT(GETARG_A(i))]
+        |  movzx edx, byte [BASE + TAG(GETARG_A(i))]
+        |  mov [BASE + SLOT(-1)], rcx
+        |  mov byte [BASE + TAG(-1)], dl
+        |  mov rsi, BASE
+        |2:
+    } else {
+        |  lea rsi, [BASE - sizeof(StackValue)]
+        |  cmp al, 2
+        |  jne >2
+        |  mov byte [BASE + TAG(-1)], LUA_VNIL
+        |  mov rsi, BASE
+        |2:
+    }
+    |  mov [L + offsetof(lua_State, top)], rsi
+    |  mov CI, [CI + offsetof(CallInfo, previous)]
+    |  mov [L + offsetof(lua_State, ci)], CI
+    |  test eax, CIST_FRESH
+    |  jnz >3
+    |  mov rax, [CI + OFS_JITRET]
+    |  test rax, rax
+    |  jz >4
+    |  jmp rax
+    |.cold
+    |1:
+    HELPER(C, pc, tmj_h_return);
+    jump_frame(C);
+    |3:
+    |  xor eax, eax           // TMJ_DONE
+    |  jmp ->exit
+    |4:
+    |  mov eax, TMJ_RETURN
+    |  jmp ->exit
+    |.code
+}
+
+static void forloop(Ctx *C, int pc) {
+    Instruction i = C->code[pc];
+    int a = GETARG_A(i);
+    int body = pc + 1 - GETARG_Bx(i);
+
+    C->entry[body] = 1;
+    |  cmp byte [BASE + TAG(a + 1)], T_INT
+    |  jne >1
+    |  sub qword [BASE + SLOT(a)], 1      // iterations left
+    |  jb >2
+    |  mov rax, [BASE + SLOT(a + 1)]
+    |  add [BASE + SLOT(a + 2)], rax
+    |3:
+    trapcheck(C, body, body);
+    |  jmp =>body
+    |.cold
+    |2:
+    |  mov qword [BASE + SLOT(a)], 0
+    |  jmp =>pc + 1
+    |1:
+    HELPER(C, pc, tmj_h_forloop);
+    |  test eax, eax
+    |  jnz <3
+    |  jmp =>pc + 1
+    |.code
+}
+
+static void getupval(Ctx *C, int a, int n) {
+    |  mov rax, [CL + offsetof(LClosure, upvals) + 8 * n]
+    |  mov rdx, [rax + offsetof(UpVal, v.p)]
+    |  mov rax, [rdx]
+    |  movzx ecx, byte [rdx + offsetof(TValue, tt_)]
+    store(C, a);
+}
+
+static void setupval(Ctx *C, int pc) {
+    Instruction i = C->code[pc];
+
+    load(C, GETARG_A(i));
+    |  test cl, BIT_ISCOLLECTABLE
+    |  jnz >1
+    |  mov rdx, [CL + offsetof(LClosure, upvals) + 8 * GETARG_B(i)]
+    |  mov rdx, [rdx + offsetof(UpVal, v.p)]
+    |  mov [rdx], rax
+    |  mov byte [rdx + offsetof(TValue, tt_)], cl
+    |2:
+    |.cold
+    |1:
+    HELPER(C, pc, tmj_h_setupval);
+    |  jmp <2
+    |.code
+}
+
+static void unm(Ctx *C, int pc) {
+    Instruction i = C->code[pc];
+    int a = GETARG_A(i);
+
+    load(C, GETARG_B(i));
+    |  cmp cl, T_INT
+    |  jne >1
+    |  neg rax
+    |2:
+    store(C, a);
+    |.cold
+    |1:
+    |  cmp cl, T_FLT
+    |  jne >3
+    |  btc rax, 63
+    |  jmp <2
+    |3:
+    HELPER_RELOAD(C, pc, tmj_h_unary);
+    |  jmp =>pc + 1
+    |.code
+}
+
+static void logical_not(Ctx *C, Instruction i) {
+    |  movzx ecx, byte [BASE + TAG(GETARG_B(i))]
+    |  mov eax, LUA_VTRUE
+    |  mov edx, LUA_VFALSE
+    |  test cl, 0x0f
+    |  jz >1
+    |  cmp cl, LUA_VFALSE
+    |  cmovne eax, edx
+    |1:
+    |  mov byte [BASE + TAG(GETARG_A(i))], al
+}
+
+/* Give up at label 1: run helper fn with a cell, then go on. */
+static void cold_cell(Ctx *C, int pc, int cell, void (*fn)(void)) {
+    |.cold
+    |1:
+    helper_cell(C, pc, cell, fn);
+    |  jmp =>pc + 1
+    |.code
+}
+
+static void cold_helper(Ctx *C, int pc, void (*fn)(void)) {
+    |.cold
+    |1:
+    helper_reload(C, pc, fn);
+    |  jmp =>pc + 1
+    |.code
+}
+
+#define FN(f) ((void (*)(void))(f))
+
+/* ------------------------------------------------------------------ */
+
+static void instruction(Ctx *C, int pc) {
+    Instruction i = C->code[pc];
+    OpCode op = GET_OPCODE(i);
+    int a = GETARG_A(i);
+    const TValue *k = C->p->k;
+    Opnd x, y;
+    int cell;
+
+    switch (op) {
+    case OP_MOVE:
+        load(C, GETARG_B(i));
+        store(C, a);
+        break;
+    case OP_LOADI:
+        |  mov qword [BASE + SLOT(a)], GETARG_sBx(i)
+        |  mov byte [BASE + TAG(a)], T_INT
+        break;
+    case OP_LOADF: {
+        TValue v;
+        setfltvalue(&v, cast_num(GETARG_sBx(i)));
+        loadconst(C, &v, a);
+        break;
+    }
+    case OP_LOADK:
+        loadconst(C, k + GETARG_Bx(i), a);
+        break;
+    case OP_LOADKX:
+        loadconst(C, k + GETARG_Ax(C->code[pc + 1]), a);
+        break;
+    case OP_LOADFALSE:
+        |  mov byte [BASE + TAG(a)], LUA_VFALSE
+        break;
+    case OP_LFALSESKIP:
+        |  mov byte [BASE + TAG(a)], LUA_VFALSE
+        |  jmp =>pc + 2
+        break;
+    case OP_LOADTRUE:
+        |  mov byte [BASE + TAG(a)], LUA_VTRUE
+        break;
+    case OP_LOADNIL: {
+        int b;
+        for (b = GETARG_B(i); b >= 0; b--, a++) {
+            |  mov byte [BASE + TAG(a)], LUA_VNIL
+        }
+        break;
+    }
+    case OP_GETUPVAL:
+        getupval(C, a, GETARG_B(i));
+        break;
+    case OP_SETUPVAL:
+        setupval(C, pc);
+        break;
+    case OP_GETTABUP:
+        cell = C->ncells++;
+        loadtabup(C, GETARG_B(i));
+        getfield(C, a, k + GETARG_C(i), cell);
+        cold_cell(C, pc, cell, FN(tmj_h_gettabup));
+        break;
+    case OP_GETFIELD:
+        cell = C->ncells++;
+        loadtable(C, GETARG_B(i));
+        getfield(C, a, k + GETARG_C(i), cell);
+        cold_cell(C, pc, cell, FN(tmj_h_getfield));
+        break;
+    case OP_SELF:
+        cell = C->ncells++;
+        loadtable(C, GETARG_B(i));
+        /* find first: giving up must leave the registers alone */
+        findfield(C, k + GETARG_C(i), cell);
+        |  mov rcx, [rcx]
+        |  mov [BASE + SLOT(a + 1)], rax
+        |  mov byte [BASE + TAG(a + 1)], T_TAB
+        |  mov [BASE + SLOT(a)], rcx
+        |  mov byte [BASE + TAG(a)], dl
+        cold_cell(C, pc, cell, FN(tmj_h_self));
+        break;
+    case OP_GETTABLE:
+        loadtable(C, GETARG_B(i));
+        |  cmp byte [BASE + TAG(GETARG_C(i))], T_INT
+        |  jne >1
+        |  mov rcx, [BASE + SLOT(GETARG_C(i))]
+        |  sub rcx, 1
+        arrayget(C, a);
+        cold_helper(C, pc, FN(tmj_h_gettable));
+        break;
+    case OP_GETI:
+        loadtable(C, GETARG_B(i));
+        |  mov rcx, GETARG_C(i) - 1
+        arrayget(C, a);
+        cold_helper(C, pc, FN(tmj_h_geti));
+        break;
+    case OP_SETTABUP:
+        cell = C->ncells++;
+        loadtabup(C, a);
+        setfield(C, i, k + GETARG_B(i), cell);
+        cold_cell(C, pc, cell, FN(tmj_h_settabup));
+        break;
+    case OP_SETFIELD:
+        cell = C->ncells++;
+        loadtable(C, a);
+        setfield(C, i, k + GETARG_B(i), cell);
+        cold_cell(C, pc, cell, FN(tmj_h_setfield));
+        break;
+    case OP_SETTABLE:
+        loadtable(C, a);
+        |  cmp byte [BASE + TAG(GETARG_B(i))], T_INT
+        |  jne >1
+        |  mov rcx, [BASE + SLOT(GETARG_B(i))]
+        |  sub rcx, 1
+        arrayset(C, i);
+        cold_helper(C, pc, FN(tmj_h_settable));
+        break;
+    case OP_SETI:
+        loadtable(C, a);
+        |  mov rcx, GETARG_B(i) - 1
+        arrayset(C, i);
+        cold_helper(C, pc, FN(tmj_h_seti));
+        break;
+    case OP_NEWTABLE:
+        HELPER_RELOAD(C, pc, tmj_h_newtable);
+        break;
+    case OP_ADDI:
+        opreg(&x, GETARG_B(i));
+        opimm(&y, GETARG_sC(i));
+        arith(C, pc, A_ADD, &x, &y);
+        break;
+    case OP_ADDK: case OP_SUBK: case OP_MULK: case OP_DIVK:
+        opreg(&x, GETARG_B(i));
+        opconst(&y, k + GETARG_C(i));
+        arith(C, pc, (int)(op - OP_ADDK) + A_ADD, &x, &y);
+        break;
+    case OP_ADD: case OP_SUB: case OP_MUL: case OP_DIV:
+        opreg(&x, GETARG_B(i));
+        opreg(&y, GETARG_C(i));
+        arith(C, pc, (int)(op - OP_ADD) + A_ADD, &x, &y);
+        break;
+    case OP_MODK: case OP_IDIVK: {
+        const TValue *kc = k + GETARG_C(i);
+        if (ttisinteger(kc) && ivalue(kc) != 0 && ivalue(kc) != -1) {
+            divmod(C, pc, (int)(op - OP_ADDK), GETARG_B(i), ivalue(kc));
+        } else {
+            arith_slow(C, pc);
+        }
+        break;
+    }
+    case OP_POWK: {
+        const TValue *kc = k + GETARG_C(i);
+        if ((ttisinteger(kc) && ivalue(kc) == 2) ||
+            (ttisfloat(kc) && luai_numeq(fltvalue(kc), 2))) {
+            square(C, pc, GETARG_B(i));
+        } else {
+            arith_slow(C, pc);
+        }
+        break;
+    }
+    case OP_MOD: case OP_POW: case OP_IDIV:
+        arith_slow(C, pc);
+        break;
+    case OP_BANDK: case OP_BORK: case OP_BXORK:
+        opconst(&y, k + GETARG_C(i));
+        bitwise(C, pc, (int)(op - OP_BANDK) + OP_BAND, GETARG_B(i), &y);
+        break;
+    case OP_BAND: case OP_BOR: case OP_BXOR:
+        opreg(&y, GETARG_C(i));
+        bitwise(C, pc, (int)op, GETARG_B(i), &y);
+        break;
+    case OP_SHLI: case OP_SHRI: case OP_SHL: case OP_SHR:
+        shift(C, pc);
+        break;
+    case OP_MMBIN: case OP_MMBINI: case OP_MMBINK:
+        C->broken = 1;   /* always handled by the instruction before */
+        break;
+    case OP_UNM:
+        unm(C, pc);
+        break;
+    case OP_BNOT: case OP_LEN:
+        HELPER_RELOAD(C, pc, tmj_h_unary);
+        break;
+    case OP_NOT:
+        logical_not(C, i);
+        break;
+    case OP_CONCAT:
+        HELPER_RELOAD(C, pc, tmj_h_concat);
+        break;
+    case OP_CLOSE:
+        HELPER_RELOAD(C, pc, tmj_h_close);
+        break;
+    case OP_TBC:
+        HELPER_RELOAD(C, pc, tmj_h_tbc);
+        break;
+    case OP_JMP: {
+        int to = pc + 1 + GETARG_sJ(i);
+        if (to <= pc) {
+            C->entry[to] = 1;
+            trapcheck(C, to, to);
+        }
+        |  jmp =>to
+        break;
+    }
+    case OP_EQ:
+        eq_reg(C, pc, a, GETARG_B(i));
+        break;
+    case OP_EQK:
+        eq_const(C, pc, a, k + GETARG_B(i));
+        break;
+    case OP_EQI: {
+        TValue v;
+        setivalue(&v, GETARG_sB(i));
+        eq_const(C, pc, a, &v);
+        break;
+    }
+    case OP_LT: case OP_LE:
+        opreg(&x, a);
+        opreg(&y, GETARG_B(i));
+        order(C, pc, op == OP_LT ? C_LT : C_LE, &x, &y);
+        break;
+    case OP_LTI: case OP_LEI: case OP_GTI: case OP_GEI:
+        opreg(&x, a);
+        opimm(&y, GETARG_sB(i));
+        order(C, pc, (int)(op - OP_LTI) + C_LT, &x, &y);
+        break;
+    case OP_TEST:
+        test(C, pc);
+        break;
+    case OP_TESTSET:
+        testset(C, pc);
+        break;
+    case OP_CALL:
+        C->entry[pc + 1] = 1;
+        call(C, pc);
+        break;
+    case OP_TAILCALL:
+        HELPER(C, pc, tmj_h_tailcall);
+        jump_frame(C);
+        break;
+    case OP_RETURN:
+        HELPER(C, pc, tmj_h_return);
+        jump_frame(C);
+        break;
+    case OP_RETURN0: case OP_RETURN1:
+        ret(C, pc);
+        break;
+    case OP_FORLOOP:
+        forloop(C, pc);
+        break;
+    case OP_FORPREP:
+        HELPER(C, pc, tmj_h_forprep);
+        |  test eax, eax
+        |  jnz =>pc + 2 + GETARG_Bx(i)
+        break;
+    case OP_TFORPREP:
+        HELPER_RELOAD(C, pc, tmj_h_tforprep);
+        |  jmp =>pc + 1 + GETARG_Bx(i)
+        break;
+    case OP_TFORCALL:
+        HELPER_RELOAD(C, pc, tmj_h_tforcall);
+        break;
+    case OP_TFORLOOP: {
+        int body = pc + 1 - GETARG_Bx(i);
+        C->entry[body] = 1;
+        |  test byte [BASE + TAG(a + 3)], 0x0f
+        |  jz =>pc + 1
+        trapcheck(C, body, body);
+        |  jmp =>body
+        break;
+    }
+    case OP_SETLIST:
+        HELPER_RELOAD(C, pc, tmj_h_setlist);
+        break;
+    case OP_CLOSURE:
+        HELPER_RELOAD(C, pc, tmj_h_closure);
+        break;
+    case OP_VARARG: case OP_GETVARG:
+        HELPER_RELOAD(C, pc, tmj_h_vararg);
+        break;
+    case OP_ERRNNIL:
+        |  test byte [BASE + TAG(a)], 0x0f
+        |  jnz >1
+        |.cold
+        |1:
+        HELPER(C, pc, tmj_h_errnnil);
+        |.code
+        break;
+    case OP_VARARGPREP:
+        HELPER_RELOAD(C, pc, tmj_h_varargprep);
+        break;
+    case OP_EXTRAARG:
+        break;   /* read by the instruction before */
+    default:
+        C->broken = 1;
+        break;
+    }
+}
+
+/* Load the registers for a frame whose CallInfo is in CI. */
+static void enter_frame(Ctx *C, const TmjCell *cells) {
+    |  mov BASE, [CI + offsetof(CallInfo, func)]
+    |  mov CL, [BASE]
+    |  add BASE, sizeof(StackValue)
+    |  mov64 CELLS, (uintptr_t)cells
+}
+
+static int count_cells(const Proto *p) {
+    int pc, n = 0;
+
+    for (pc = 0; pc < p->sizecode; pc++) {
+        switch (GET_OPCODE(p->code[pc])) {
+        case OP_GETTABUP: case OP_GETFIELD: case OP_SELF:
+        case OP_SETTABUP: case OP_SETFIELD:
+            n++;
+            break;
+        default:
+            break;
+        }
+    }
+    return n;
+}
+
+int tmj_compile(lua_State *L_, TmjState *J, Proto *p) {
+    Ctx ctx, *C = &ctx;
+    void *globals[TMJ_G__MAX];
+    TmjCode *out;
+    size_t size;
+    int n = p->sizecode;
+    int ncells = count_cells(p);
+    int pc, rc = -1;
+
+    (void)L_;
+    memset(C, 0, sizeof *C);
+    C->p = p;
+    C->code = p->code;
+    C->n = n;
+    C->skip = calloc((size_t)n + 2, 2);
+    out = calloc(1, sizeof *out + ((size_t)n + 1) * sizeof out->entry[0]);
+    if (C->skip == NULL || out == NULL) {
+        free(C->skip);
+        free(out);
+        return -1;
+    }
+    C->entry = C->skip + n + 2;
+    out->cells = malloc(((size_t)ncells + 1) * sizeof *out->cells);
+    if (out->cells == NULL) {
+        free(C->skip);
+        free(out);
+        return -1;
+    }
+    memset(out->cells, 0xff, ((size_t)ncells + 1) * sizeof *out->cells);
+
+    dasm_init(Dst, DASM_MAXSECTION);
+    dasm_setupglobal(Dst, globals, TMJ_G__MAX);
+    dasm_setup(Dst, tmj_actions);
+    dasm_growpc(Dst, (unsigned)(2 * n + 3));
+
+    |.code
+    |  int3              // so that no entry has offset 0
+    |.align 16
+    C->entry[0] = 1;
+    for (pc = 0; pc < n; pc++) {
+        if (!C->skip[pc]) {
+            |=>pc:
+            instruction(C, pc);
+        }
+    }
+    |=>n:
+    |  int3              // functions end with a return
+    |.cold
+    for (pc = 0; pc < n; pc++) {
+        if (C->entry[pc]) {
+            |.align 16
+            |=>ENTRY(C, pc):
+            enter_frame(C, out->cells);
+            |  jmp =>pc
+        }
+    }
+    |->exit:
+    |  add rsp, FRAMESIZE
+    |  pop r15
+    |  pop r14
+    |  pop r13
+    |  pop r12
+    |  pop rbx
+    |  pop rbp
+    |  ret
+
+    if (!C->broken && dasm_link(Dst, &size) == DASM_S_OK) {
+        uint8_t *mc = tmj_malloc(J, size, &out->arena);
+        if (mc != NULL) {
+            if (dasm_encode(Dst, mc) == DASM_S_OK) {
+                rc = 0;
+            }
+            if (tmj_mcommit(out->arena) != 0) {
+                abort();   /* other functions' code is in there too */
+            }
+            if (rc != 0) {
+                tmj_mfree(out->arena);
+            }
+            out->mc = mc;
+            out->size = size;
+        }
+    }
+    if (rc == 0) {
+        for (pc = 0; pc < n; pc++) {
+            if (C->entry[pc]) {
+                out->entry[pc] =
+                    (uint32_t)dasm_getpclabel(Dst, (unsigned)ENTRY(C, pc));
+            }
+        }
+        p->jit = out;
+    } else {
+        free(out->cells);
+        free(out);
+    }
+    dasm_free(Dst);
+    free(C->skip);
+    return rc;
+}
+
+int tmj_buildstubs(TmjState *J) {
+    Ctx ctx, *C = &ctx;
+    void *globals[TMJ_G__MAX];
+    TmjArena *arena;
+    uint8_t *mc;
+    size_t size;
+
+    memset(C, 0, sizeof *C);
+    dasm_init(Dst, DASM_MAXSECTION);
+    dasm_setupglobal(Dst, globals, TMJ_G__MAX);
+    dasm_setup(Dst, tmj_actions);
+    |.code
+    |->enter:             // int enter(L, ci, addr)
+    |  push rbp
+    |  push rbx
+    |  push r12
+    |  push r13
+    |  push r14
+    |  push r15
+    |  sub rsp, FRAMESIZE
+    |  mov L, rdi
+    |  mov CI, rsi
+    |  jmp rdx
+    |->done:
+    |  mov eax, TMJ_DONE
+    |  jmp ->exit
+    |->start:
+    |  mov eax, TMJ_START
+    |  jmp ->exit
+    |->return_:
+    |  mov eax, TMJ_RETURN
+    |->exit:
+    |  add rsp, FRAMESIZE
+    |  pop r15
+    |  pop r14
+    |  pop r13
+    |  pop r12
+    |  pop rbx
+    |  pop rbp
+    |  ret
+    if (dasm_link(Dst, &size) != DASM_S_OK ||
+        (mc = tmj_malloc(J, size, &arena)) == NULL) {
+        dasm_free(Dst);
+        return -1;
+    }
+    if (dasm_encode(Dst, mc) != DASM_S_OK || tmj_mcommit(arena) != 0) {
+        dasm_free(Dst);
+        return -1;
+    }
+    dasm_free(Dst);
+    memcpy(&J->enter, &globals[TMJ_G_enter], sizeof J->enter);
+    J->exit_done = globals[TMJ_G_done];
+    J->exit_start = globals[TMJ_G_start];
+    J->exit_return = globals[TMJ_G_return_];
+    return 0;
+}
+
+#endif

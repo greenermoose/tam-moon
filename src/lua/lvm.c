@@ -30,6 +30,7 @@
 #include "ltable.h"
 #include "ltm.h"
 #include "lvm.h"
+#include "jit/tmj.h"
 
 
 /*
@@ -211,7 +212,7 @@ static int forlimit (lua_State *L, lua_Integer init, const TValue *lim,
 **   ra + 1 : step
 **   ra + 2 : control variable
 */
-static int forprep (lua_State *L, StkId ra) {
+int luaV_forprep (lua_State *L, StkId ra) {
   TValue *pinit = s2v(ra);
   TValue *plimit = s2v(ra + 1);
   TValue *pstep = s2v(ra + 2);
@@ -837,8 +838,8 @@ lua_Integer luaV_shiftl (lua_Integer x, lua_Integer y) {
 ** create a new Lua closure, push it in the stack, and initialize
 ** its upvalues.
 */
-static void pushclosure (lua_State *L, Proto *p, UpVal **encup, StkId base,
-                         StkId ra) {
+void luaV_pushclosure (lua_State *L, Proto *p, UpVal **encup, StkId base,
+                       StkId ra) {
   int nup = p->sizeupvalues;
   Upvaldesc *uv = p->upvalues;
   int i;
@@ -1130,7 +1131,16 @@ void luaV_finishOp (lua_State *L) {
 ** Execute a jump instruction. The 'updatetrap' allows signals to stop
 ** tight loops. (Without it, the local copy of 'trap' could never change.)
 */
-#define dojump(ci,i,e)	{ pc += GETARG_sJ(i) + e; updatetrap(ci); }
+/* tam-moon: loops that jump back may continue in compiled code */
+#if TMJ_ENABLED
+#define jumpedback()	goto jitloop
+#else
+#define jumpedback()	((void)0)
+#endif
+
+#define dojump(ci,i,e)	\
+  { pc += GETARG_sJ(i) + e; updatetrap(ci); \
+    if (GETARG_sJ(i) < 0) jumpedback(); }
 
 
 /* for test instructions, execute the jump instruction that follows it */
@@ -1207,18 +1217,60 @@ void luaV_execute (lua_State *L, CallInfo *ci) {
   StkId base;
   const Instruction *pc;
   int trap;
+#if TMJ_ENABLED
+  const void *jitaddr;
+#endif
 #if LUA_USE_JUMPTABLE
 #include "ljumptab.h"
 #endif
  startfunc:
   trap = L->hookmask;
+#if TMJ_ENABLED
+  if (l_likely(!trap))
+    tmj_count(L, ci_func(ci)->p);
+#endif
  returning:  /* trap already set */
   cl = ci_func(ci);
   k = cl->p->k;
   pc = ci->u.l.savedpc;
   if (l_unlikely(trap))
     trap = luaG_tracecall(L);
+#if TMJ_ENABLED
+  else if (cl->p->jit != NULL) {
+    jitaddr = tmj_entry(cl->p, pc);
+    if (jitaddr != NULL) {
+     enterjit:
+      switch (tmj_enter(L, ci, jitaddr)) {
+        case TMJ_DONE: return;
+        case TMJ_START: ci = L->ci; goto startfunc;
+        case TMJ_RETURN: ci = L->ci; trap = L->hookmask; goto returning;
+        default: {  /* TMJ_RESUME: interpret at least one instruction */
+          ci = L->ci;
+          trap = ci->u.l.trap;
+          cl = ci_func(ci);
+          k = cl->p->k;
+          pc = ci->u.l.savedpc;
+        }
+      }
+    }
+  }
+#endif
   base = ci->func.p + 1;
+#if TMJ_ENABLED
+  if (0) {  /* a loop jumped back to 'pc': try compiled code */
+   jitloop:
+    if (!trap) {
+      tmj_count(L, cl->p);
+      if (cl->p->jit != NULL) {
+        jitaddr = tmj_entry(cl->p, pc);
+        if (jitaddr != NULL) {
+          savepc(ci);
+          goto enterjit;
+        }
+      }
+    }
+  }
+#endif
   /* main loop of interpreter */
   for (;;) {
     Instruction i;  /* instruction being executed */
@@ -1735,6 +1787,7 @@ void luaV_execute (lua_State *L, CallInfo *ci) {
         if ((newci = luaD_precall(L, ra, nresults)) == NULL)
           updatetrap(ci);  /* C call; nothing else to be done */
         else {  /* Lua call: run function in this same C frame */
+          ci->u.l.jitret = NULL;  /* tam-moon: come back interpreted */
           ci = newci;
           goto startfunc;
         }
@@ -1845,17 +1898,22 @@ void luaV_execute (lua_State *L, CallInfo *ci) {
             idx = intop(+, idx, step);  /* add step to index */
             chgivalue(s2v(ra + 2), idx);  /* update control variable */
             pc -= GETARG_Bx(i);  /* jump back */
+            updatetrap(ci);
+            jumpedback();
           }
         }
-        else if (floatforloop(L, ra))  /* float loop */
+        else if (floatforloop(L, ra)) {  /* float loop */
           pc -= GETARG_Bx(i);  /* jump back */
+          updatetrap(ci);
+          jumpedback();
+        }
         updatetrap(ci);  /* allows a signal to break the loop */
         vmbreak;
       }
       vmcase(OP_FORPREP) {
         StkId ra = RA(i);
         savestate(L, ci);  /* in case of errors */
-        if (forprep(L, ra))
+        if (luaV_forprep(L, ra))
           pc += GETARG_Bx(i) + 1;  /* skip the loop */
         vmbreak;
       }
@@ -1900,8 +1958,10 @@ void luaV_execute (lua_State *L, CallInfo *ci) {
       vmcase(OP_TFORLOOP) {
        l_tforloop: {
         StkId ra = RA(i);
-        if (!ttisnil(s2v(ra + 3)))  /* continue loop? */
+        if (!ttisnil(s2v(ra + 3))) {  /* continue loop? */
           pc -= GETARG_Bx(i);  /* jump back */
+          jumpedback();
+        }
         vmbreak;
       }}
       vmcase(OP_SETLIST) {
@@ -1935,7 +1995,7 @@ void luaV_execute (lua_State *L, CallInfo *ci) {
       vmcase(OP_CLOSURE) {
         StkId ra = RA(i);
         Proto *p = cl->p->p[GETARG_Bx(i)];
-        halfProtect(pushclosure(L, p, cl->upvals, base, ra));
+        halfProtect(luaV_pushclosure(L, p, cl->upvals, base, ra));
         checkGC(L, ra + 1);
         vmbreak;
       }

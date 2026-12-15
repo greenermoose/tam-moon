@@ -193,6 +193,7 @@ struct CallInfo {
       const Instruction *savedpc;
       volatile l_signalT trap;  /* function is tracing lines/counts */
       int nextraargs;  /* # of extra arguments in vararg functions */
+      const void *jitret;  /* tam-moon: compiled code to return to */
     } l;
     struct {  /* only for C functions */
       lua_KFunction k;  /* continuation in case of yields */
@@ -325,6 +326,7 @@ typedef struct LX {
 ** 'global state', shared by all threads of this state
 */
 typedef struct global_State {
+  struct TmjState *jit;  /* tam-moon */
   lua_Alloc frealloc;  /* function to reallocate memory */
   void *ud;         /* auxiliary data to 'frealloc' */
   l_mem GCtotalbytes;  /* number of bytes currently allocated + debt */
