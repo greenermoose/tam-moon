@@ -1,0 +1,73 @@
+# tam-moon roadmap
+
+`tam-moon` is Lua 5.5 with a just-in-time compiler, so that Tamlinux
+scripts use one Lua version and run faster than under plain `lua`.
+
+- **Current version:** `0.0.0` (branch `dev`)
+- **Progress:** 0 of 6 phases done. PH01 is in progress.
+- **Versioning:** each phase ends at a minor version; patch versions are
+  fixes and steps inside a phase.
+
+## Phase summary
+
+| Phase | Versions | Goal | Plan | Status |
+| --- | --- | --- | --- | --- |
+| **PH01** | 0.0.0–0.1.0 | Standard repository; plain Lua 5.5.1 builds and passes its tests | [P01-foundation.md](plans/P01-foundation.md) | In progress |
+| **PH02** | 0.2.0 | Prove the JIT on arithmetic and loops, or stop | [P02-proof.md](plans/P02-proof.md) | Planned |
+| **PH03** | 0.3.0 | Complete the baseline JIT | [P03-baseline-jit.md](plans/P03-baseline-jit.md) | Planned |
+| **PH04** | 0.4.0 | FFI library and `bit` module | [P04-ffi.md](plans/P04-ffi.md) | Planned |
+| **PH05** | 0.5.0 | Direct calls and register use | [P05-fast-paths.md](plans/P05-fast-paths.md) | Planned |
+| **PH06** | 0.6.0 | Run two real scripts and compare with LuaJIT | [P06-migration-pilot.md](plans/P06-migration-pilot.md) | Planned |
+
+## Decided
+
+- 2026-12-15: Standardize on Lua 5.5 and build our own JIT for it.
+- 2026-12-15: Start from the official Lua source, not from LuaJIT.
+  LuaJIT packs values into 64 bits, which leaves no room for Lua 5.5's
+  64-bit integers.
+- 2026-12-15: Stop after PH02 if the JIT cannot double loop speed.
+
+## Phases and milestones
+
+### Phase PH01: Foundation (0.0.0–0.1.0) — [P01-foundation.md](plans/P01-foundation.md)
+
+| Version | Milestone | Status |
+| --- | --- | --- |
+| **0.0.0** | Standard repository from tam-idol 1.8.0 | Done (2026-12-15) |
+| **0.1.0** | Lua 5.5.1 builds as `tam-moon` and passes the official tests; benchmarks | In progress |
+
+### Phase PH02: Proof (0.2.0) — [P02-proof.md](plans/P02-proof.md)
+
+| Version | Milestone | Status |
+| --- | --- | --- |
+| **0.2.0** | Hot functions and loops compile; loops at least 2x faster than plain Lua | Planned |
+
+### Phase PH03: Baseline JIT (0.3.0) — [P03-baseline-jit.md](plans/P03-baseline-jit.md)
+
+| Version | Milestone | Status |
+| --- | --- | --- |
+| **0.3.0** | Fields, arrays, upvalues, methods, calls and returns compile | Planned |
+
+### Phase PH04: FFI (0.4.0) — [P04-ffi.md](plans/P04-ffi.md)
+
+| Version | Milestone | Status |
+| --- | --- | --- |
+| **0.4.0** | `ffi` and `bit` cover what Tamlinux scripts use | Planned |
+
+### Phase PH05: Fast paths (0.5.0) — [P05-fast-paths.md](plans/P05-fast-paths.md)
+
+| Version | Milestone | Status |
+| --- | --- | --- |
+| **0.5.0** | Direct Lua-to-Lua calls; numbers kept in registers in inner loops | Planned |
+
+### Phase PH06: Migration pilot (0.6.0) — [P06-migration-pilot.md](plans/P06-migration-pilot.md)
+
+| Version | Milestone | Status |
+| --- | --- | --- |
+| **0.6.0** | One pure-Lua and one FFI script ported and timed | Planned |
+
+## How a milestone is done
+
+A milestone is done when its acceptance checks in the phase plan pass
+and Fred has tried the build. When it lands, bump `VERSION` and update
+the phase plan's status and this roadmap in the same change.

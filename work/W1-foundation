@@ -1,0 +1,27 @@
+W1 FOUNDATION
+
+Date: 2026-12-15
+AI harness: Claude Code 2.1.347
+AI model: claude-opus-5-5
+Commits: none before this one
+
+GUIDANCE
+
+  Fred: "Standardize on Lua 5.5 and make tam-moon be a JIT version of
+  that. The goal is to accelerate the performance of JIT scripts. If we
+  cannot accelerate Lua 5.5 with JIT techniques, let me know."
+
+  Fred: "See tam-idol for the repo standard and conform tam-moon to the
+  1.8.0 standard."
+
+DONE
+
+  - The standard set, the roadmap and six phase plans.
+
+FAILED
+
+  Nothing.
+
+HANDOFF
+
+  - Import Lua 5.5.1 next.

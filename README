@@ -1,0 +1,49 @@
+TAM-MOON - A JIT FOR LUA 5.5
+
+tam-moon runs Lua 5.5 scripts faster than plain lua. It is the official
+Lua 5.5.1 interpreter with a compiler added: functions and loops that
+run often are turned into x86-64 machine code while the script runs.
+The language is exactly Lua 5.5. Anything the compiler does not handle
+runs in the normal interpreter.
+
+It is meant to replace LuaJIT, which speaks Lua 5.1, as the runtime for
+Tamlinux scripts. That needs an FFI library as well as speed; ROADMAP.md
+says which parts exist today.
+
+  Follows the tam-idol 1.8.0 standard.
+
+
+BUILDING
+
+  make                 build build/tam-moon
+  make test            run the tests
+  make install         install under PREFIX (default $HOME/.local)
+  make uninstall       remove what make install installed
+  make clean           remove build output
+
+  A C compiler and make are enough. With luajit present, make also
+  prints how long each stage took; TIMING=0 turns that off.
+
+
+WHERE THINGS ARE
+
+  arch/            how the code is built, and why
+  bugs/            one record per bug
+  ideas/           what we learn from Lua and LuaJIT
+  plans/           one plan per phase
+  playpen/         demos to run by hand
+  reviews/         reviews of the code
+  tools/           helper scripts for developing tam-moon
+  work/            WHATNOW (read it first) and the work records
+  ROADMAP.md       phases, milestones and their status
+  UPSTREAM.md      code taken from other projects
+  AI-BLAME.md      how AI work is recorded here
+  COPYRIGHT        copyright and license notices
+  LICENSE          GNU General Public License, version 3
+
+
+LICENSE
+
+  tam-moon is free software under the GNU General Public License,
+  version 3 or later. Lua and DynASM inside it are under the MIT
+  license. See COPYRIGHT.
