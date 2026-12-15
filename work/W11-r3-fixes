@@ -1,0 +1,66 @@
+W11 R3 FIXES
+
+Date: 2026-12-15
+AI harness: Muse Code powered by muse-ember-1.1
+AI model: muse-ember-1.1
+Commits: the one with this file
+
+DONE
+
+  - Review R3 (reviews/R3-const-structs.md) findings 1 to 4 fixed
+    test-first, each with a test in tests/ffi/const.lua (shared
+    with luajit) that failed before the fix. No finding was
+    rejected. Step 5 was not started.
+  - Findings 1 and 2: a const copy of a struct, union or enum now
+    points at the original type (CType.orig, read through the one
+    helper tmf_base in src/ffi/ctype.c). tmf_sametype compares
+    originals, tmf_layout lays out the original and mirrors it
+    into the copy, and tmf_field, tmf_store, tmf_push, indexing,
+    arithmetic, ffi.new, ffi.cast, ffi.sizeof and ffi.alignof
+    read members, size, alignment and completeness from the
+    original. parse_specifiers sets orig for tagged types,
+    flattened through tmf_base. Tested in tests/ffi/const.lua:
+    the nanosleep example, a const struct pointer field from a
+    struct value and from a second const spelling, the same for
+    a union, the late struct and late union examples, a typedef
+    of an unnamed struct, a const member whose tag is defined
+    after the typedef, a late const enum pointer, and a table
+    of every pair of 25 pointer types (plus struct and union
+    value sources) printing which conversions are accepted;
+    that table differed from luajit only in the const struct
+    and const union rows before the fix.
+  - Finding 3: tmf_owned aligns the storage to the type's
+    alignment (tmf_base(t)->align), with room for the padding
+    in the allocation, instead of relying on the size of
+    CData. Tested in tests/ffi/const.lua: 2000 aligned(16) and
+    2000 aligned(32) structs, none misaligned.
+  - Finding 4, function pointers: a pointer to one function
+    type converts to a pointer to another, and an ffi.C closure
+    converts to a function pointer type, when the fixed
+    parameter counts match (parameter and result types are
+    ignored, as in luajit; a cast still accepts any function
+    pointer type). Tested in tests/ffi/const.lua and in the
+    pointer pair table (rows F1, F2 and F0).
+  - Finding 4, integer cast: ffi.cast("uintptr_t", ffi.C.abs)
+    gives the C function's address (tmf_storeint, cast path
+    through tmf_cfuncaddr); a Lua function is still refused.
+    Tested in tests/ffi/const.lua.
+  - Finding 4, flexible arrays: assigning a char d[] member
+    from another cdata array raises "cannot convert" instead
+    of copying zero bytes (tmf_storearray_n); a fixed char
+    array member still copies, and a flexible member still
+    takes a string. Tested in tests/ffi/const.lua.
+
+FAILED
+
+  - make sanitize inside the agent sandbox: LeakSanitizer
+    cannot work under its ptrace rules, as in W9 and W10.
+    Outside the sandbox it passes, including FFI with
+    sanitizers.
+
+HANDOFF
+
+  - Step 5 of P04 is next (callbacks and finalizers, 0.3.7), as
+    planned. It was not started here.
+  - VERSION stays 0.3.6: no step names a version for review
+    fixes, and 0.3.7 is step 5's.

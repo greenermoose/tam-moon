@@ -3,7 +3,7 @@ WHATNOW
 What tam-moon is doing now and what comes next. Read this first; revise
 it at the end of every session (work/README-work).
 
-Updated: 2026-12-15, with W10
+Updated: 2026-12-15, with W11
 
 
 STATE
@@ -29,7 +29,13 @@ STATE
   library metatables check argument 1, ffi.C closures cast to
   any pointer type, pointer-to-pointer const rules match, the
   timing check moved to tests/bench/, and cdata storage has no
-  slack around it. Tests
+  slack around it. Review R3 is fixed (W11): a const struct,
+  union or enum named before its definition now follows the
+  original type, ffi.new storage is aligned to the type's
+  alignment above 16, function pointers convert when their
+  fixed parameter counts match, an ffi.C closure casts to
+  uintptr_t, and a flexible char array member refuses a cdata
+  source instead of copying nothing. Tests
   are in tests/ffi/, shared with luajit plus r1.lua (tam-moon
   only). A string stored in void * now needs a cast, as in LuaJIT.
   By Fred's word (0.3.6), ffi.string reads a last member declared
@@ -40,8 +46,7 @@ NEXT
 
   Steps 5 to 14 in plans P04, P05 and P06, one per session, with the
   prompts in plans/P08-prompts.md. P04 step 5 is next (callbacks and
-  finalizers, 0.3.7); fix review R3 (reviews/R3-const-structs.md)
-  first. Review R2 is fixed (W10).
+  finalizers, 0.3.7). Reviews R2 (W10) and R3 (W11) are fixed.
   Plain Lua functions stored into function pointers still reach
   callback.c and raise there; ffi.C closures do not.
 

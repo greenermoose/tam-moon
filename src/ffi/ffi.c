@@ -79,16 +79,19 @@ int tmf_callfun(lua_State *L, const CType *ft, void *fn, int first) {
                               tn);
         }
         tmf_store(L, pt, &slot, first + i, 0);
-        if ((pt->kind == CT_INT || pt->kind == CT_ENUM) && pt->size < 8 &&
-            !pt->isunsigned) {
-            if (pt->size == 1) {
-                slot = (uint64_t)(int64_t)(int8_t)slot;
-            }
-            else if (pt->size == 2) {
-                slot = (uint64_t)(int64_t)(int16_t)slot;
-            }
-            else if (pt->size == 4) {
-                slot = (uint64_t)(int64_t)(int32_t)slot;
+        {
+            const CType *bt = tmf_base(pt);
+            if ((bt->kind == CT_INT || bt->kind == CT_ENUM) &&
+                bt->size < 8 && !bt->isunsigned) {
+                if (bt->size == 1) {
+                    slot = (uint64_t)(int64_t)(int8_t)slot;
+                }
+                else if (bt->size == 2) {
+                    slot = (uint64_t)(int64_t)(int16_t)slot;
+                }
+                else if (bt->size == 4) {
+                    slot = (uint64_t)(int64_t)(int32_t)slot;
+                }
             }
         }
         if (pt->kind == CT_FLOAT) {
@@ -506,25 +509,25 @@ static int tmf_sizeof(lua_State *L) {
         ** types it is accepted and ignored. */
         lua_Integer n = luaL_checkinteger(L, 2);
         if (t->kind == CT_ARRAY && t->isvla && t->isqmark &&
-            t->elem != NULL && t->elem->complete) {
+            t->elem != NULL && tmf_base(t->elem)->complete) {
             if (n < 0) {
                 return luaL_argerror(L, 2, "size must not be negative");
             }
-            lua_pushinteger(L,
-                            (lua_Integer)((uint64_t)n * t->elem->size));
+            lua_pushinteger(L, (lua_Integer)((uint64_t)n *
+                                             tmf_base(t->elem)->size));
             return 1;
         }
     }
-    if (!t->complete) {
+    if (!tmf_base(t)->complete) {
         lua_pushnil(L);
         return 1;
     }
-    lua_pushinteger(L, (lua_Integer)t->size);
+    lua_pushinteger(L, (lua_Integer)tmf_base(t)->size);
     return 1;
 }
 
 static int tmf_alignof(lua_State *L) {
-    const CType *t = tmf_typearg(L, 1);
+    const CType *t = tmf_base(tmf_typearg(L, 1));
     lua_pushinteger(L, (lua_Integer)(t->align > 0 ? t->align : 1));
     return 1;
 }

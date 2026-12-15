@@ -1313,16 +1313,19 @@ static int parse_members(Parser *p, FieldVec *fv) {
                 tmf_layout(mt, 0, 0, err, sizeof err) < 0) {
                 return pfail(p, err);
             }
-            if (sp.alignmin > mt->align || p->decl_align > mt->align) {
-                mt = tmf_copytype(p->st, mt);
-                if (mt == NULL) {
-                    return pfail(p, "out of memory");
-                }
-                if (sp.alignmin > mt->align) {
-                    mt->align = sp.alignmin;
-                }
-                if (p->decl_align > mt->align) {
-                    mt->align = p->decl_align;
+            {
+                size_t ma = tmf_base(mt)->align;
+                if (sp.alignmin > ma || p->decl_align > ma) {
+                    mt = tmf_copytype(p->st, mt);
+                    if (mt == NULL) {
+                        return pfail(p, "out of memory");
+                    }
+                    if (sp.alignmin > ma) {
+                        mt->align = sp.alignmin;
+                    }
+                    if (p->decl_align > ma) {
+                        mt->align = p->decl_align;
+                    }
                 }
             }
             if (fields_push(p, fv, name_cstr(p, d.name, d.namelen), mt) < 0) {
@@ -1551,6 +1554,12 @@ static int parse_specifiers(Parser *p, Spec *sp, int type_string) {
             return pfail(p, "out of memory");
         }
         copy->isconst = 1;
+        if (copy->kind == CT_STRUCT || copy->kind == CT_UNION ||
+            copy->kind == CT_ENUM) {
+            /* The original may still be incomplete; the copy must
+            ** follow it when the tag is defined. */
+            copy->orig = (CType *)tmf_base(sp->base);
+        }
         sp->base = copy;
     }
     return 0;

@@ -134,13 +134,23 @@ const CType *tmf_cdtypeof(lua_State *L, int idx) {
 }
 
 /* A cdata owning `size` bytes of storage after the header, with no
-** slack around it, so a write past either end is visible. */
+** slack around it, so a write past either end is visible. The
+** storage is aligned to the type's alignment, with room for the
+** padding in the allocation. */
 static CData *tmf_owned(lua_State *L, const CType *t, size_t size) {
-    CData *cd = lua_newuserdatauv(L, sizeof(CData) + size, 2);
+    size_t align = tmf_base(t)->align;
+    uintptr_t p;
+    CData *cd;
+    if (align < 1) {
+        align = 1;
+    }
+    cd = lua_newuserdatauv(L, sizeof(CData) + (align - 1) + size, 2);
     cd->type = t;
     cd->size = size;
     cd->istail = 0;
-    cd->addr = (char *)cd + sizeof(CData);
+    p = (uintptr_t)((char *)cd + sizeof(CData));
+    p = (p + align - 1) & ~(uintptr_t)(align - 1);
+    cd->addr = (void *)p;
     luaL_getmetatable(L, "tmf.cdata");
     lua_setmetatable(L, -2);
     memset(cd->addr, 0, size);
@@ -153,7 +163,7 @@ static void tmf_ref(lua_State *L, const CType *t, void *addr, int parent) {
     CData *cd = lua_newuserdatauv(L, sizeof(CData), 2);
     cd->type = t;
     cd->addr = addr;
-    cd->size = t->size;
+    cd->size = tmf_base(t)->size;
     cd->istail = 0;
     luaL_getmetatable(L, "tmf.cdata");
     lua_setmetatable(L, -2);
@@ -202,21 +212,22 @@ static void tmf_pushptr(lua_State *L, const CType *t, void *p) {
 
 void tmf_push(lua_State *L, const CType *t, void *addr, int parent) {
     uint64_t u = 0;
+    const CType *bt = tmf_base(t);
     switch (t->kind) {
     case CT_VOID:
         lua_pushnil(L);
         return;
     case CT_BOOL: {
         unsigned char b = 0;
-        memcpy(&b, addr, sizeof b < t->size ? sizeof b : t->size);
+        memcpy(&b, addr, sizeof b < bt->size ? sizeof b : bt->size);
         lua_pushboolean(L, b != 0);
         return;
     }
     case CT_INT:
     case CT_ENUM: {
-        size_t n = t->size < 8 ? t->size : 8;
+        size_t n = bt->size < 8 ? bt->size : 8;
         memcpy(&u, addr, n);
-        if (!t->isunsigned && n < 8 &&
+        if (!bt->isunsigned && n < 8 &&
             (u & ((uint64_t)1 << (n * 8 - 1))) != 0) {
             u |= ~((uint64_t)0) << (n * 8);
         }
@@ -224,11 +235,11 @@ void tmf_push(lua_State *L, const CType *t, void *addr, int parent) {
         return;
     }
     case CT_FLOAT:
-        if (t->size != 4 && t->size != 8) {
+        if (bt->size != 4 && bt->size != 8) {
             luaL_error(L, "cannot convert 'long double' to 'double'");
             return;
         }
-        if (t->size == 4) {
+        if (bt->size == 4) {
             float f;
             memcpy(&f, addr, sizeof f);
             lua_pushnumber(L, (lua_Number)f);
@@ -310,6 +321,16 @@ static void tmf_storeint(lua_State *L, const CType *t, void *addr,
         void *p = tmf_addrvalue(cd);
         u = (uint64_t)(uintptr_t)p;
     }
+    else if (cast && ty == LUA_TFUNCTION) {
+        /* A C closure stands for its address, as any pointer does. */
+        void *ca = NULL;
+        const CType *cft = NULL;
+        if (!tmf_cfuncaddr(L, idx, &ca, &cft)) {
+            tmf_convert_error(L, idx, t);
+            return;
+        }
+        u = (uint64_t)(uintptr_t)ca;
+    }
     else if (cast && ty == LUA_TSTRING) {
         const char *s = lua_tostring(L, idx);
         u = (uint64_t)(uintptr_t)(const void *)s;
@@ -370,12 +391,19 @@ static int tmf_innercompat(const CType *te, const CType *se, int cast) {
     if (te->isconst != se->isconst && !cast) {
         return 0;
     }
+    te = tmf_base(te);
+    se = tmf_base(se);
     if (te->kind == CT_VOID || se->kind == CT_VOID) {
         return te->kind == CT_VOID && se->kind == CT_VOID;
     }
     if ((te->kind == CT_INT || te->kind == CT_ENUM) &&
         (se->kind == CT_INT || se->kind == CT_ENUM)) {
         return te->size == se->size;
+    }
+    if (te->kind == CT_FUNC && se->kind == CT_FUNC) {
+        /* Function pointers convert when the fixed parameter
+        ** counts match, whatever the parameter or result types. */
+        return te->nfields == se->nfields;
     }
     if (te->kind == CT_PTR && se->kind == CT_PTR) {
         return tmf_innercompat(te->elem, se->elem, cast);
@@ -422,11 +450,19 @@ static int tmf_ptrcompat(lua_State *L, const CType *te, int idx, int cast) {
     }
     if ((te->kind == CT_INT || te->kind == CT_ENUM) &&
         (se->kind == CT_INT || se->kind == CT_ENUM) &&
-        te->size == se->size) {
+        tmf_base(te)->size == tmf_base(se)->size) {
         if (sconst && !te->isconst && !cast) {
             return 0;
         }
         return 1;
+    }
+    if (te->kind == CT_FUNC && se->kind == CT_FUNC) {
+        /* Function pointers convert when the fixed parameter
+        ** counts match, whatever the parameter or result types. */
+        if (sconst && !te->isconst && !cast) {
+            return 0;
+        }
+        return tmf_base(te)->nfields == tmf_base(se)->nfields;
     }
     if (te->kind == CT_PTR && se->kind == CT_PTR) {
         /* Before the same-type test, which ignores the const on the
@@ -472,11 +508,18 @@ static void tmf_storeptr(lua_State *L, const CType *t, void *addr,
             return;
         }
         if (te != NULL && te->kind == CT_FUNC) {
-            if (iscfunc && tmf_sametype(te, cft)) {
+            if (iscfunc) {
                 /* An ffi.C closure used as a function pointer stands
                 ** for the C function itself, so it takes no callback
-                ** slot. */
-                memcpy(addr, &ca, sizeof ca);
+                ** slot. It converts to a function type with the same
+                ** number of fixed parameters, as a function pointer
+                ** cdata does. */
+                if (cft != NULL &&
+                    tmf_base(te)->nfields == tmf_base(cft)->nfields) {
+                    memcpy(addr, &ca, sizeof ca);
+                    return;
+                }
+                tmf_convert_error(L, idx, t);
                 return;
             }
             tmf_storefunction(L, te, addr, idx);
@@ -570,8 +613,8 @@ static void tmf_storearray_n(lua_State *L, const CType *t, void *addr,
         int start;
         size_t k = 0;
         size_t i;
-        if (et->size > 0) {
-            memset(base, 0, count * et->size);
+        if (tmf_base(et)->size > 0) {
+            memset(base, 0, count * tmf_base(et)->size);
         }
         lua_rawgeti(L, idx, 0);
         start = lua_isnil(L, -1) ? 1 : 0;
@@ -599,14 +642,16 @@ static void tmf_storearray_n(lua_State *L, const CType *t, void *addr,
             /* One item fills every element. */
             lua_rawgeti(L, idx, start);
             for (i = 0; i < count; i++) {
-                tmf_store(L, et, base + i * et->size, lua_gettop(L), cast);
+                tmf_store(L, et, base + i * tmf_base(et)->size,
+                          lua_gettop(L), cast);
             }
             lua_pop(L, 1);
             return;
         }
         for (i = 0; i < k; i++) {
             lua_rawgeti(L, idx, (lua_Integer)(start + i));
-            tmf_store(L, et, base + i * et->size, lua_gettop(L), cast);
+            tmf_store(L, et, base + i * tmf_base(et)->size,
+                      lua_gettop(L), cast);
             lua_pop(L, 1);
         }
         return;
@@ -614,6 +659,12 @@ static void tmf_storearray_n(lua_State *L, const CType *t, void *addr,
     if (tmf_cdtypeof(L, idx) != NULL) {
         CData *cd = tmf_asdata(L, idx);
         const CType *st = cd->type;
+        if ((t->isvla && !t->isqmark) ||
+            (st->isvla && !st->isqmark)) {
+            /* A flexible array has no size to copy from or to. */
+            tmf_convert_error(L, idx, t);
+            return;
+        }
         if (tmf_sametype(t, st)) {
             size_t n;
             if (st->isqmark) {
@@ -623,7 +674,8 @@ static void tmf_storearray_n(lua_State *L, const CType *t, void *addr,
                 return;
             }
             n = t->isvla ? cd->size : t->size;
-            if (n > count * (et != NULL ? et->size : 0) && !t->isvla) {
+            if (n > count * (et != NULL ? tmf_base(et)->size : 0) &&
+                !t->isvla) {
                 n = t->size;
             }
             memcpy(addr, cd->addr, n);
@@ -631,7 +683,7 @@ static void tmf_storearray_n(lua_State *L, const CType *t, void *addr,
         }
         if (cast && st->kind == CT_ARRAY &&
             tmf_sametype(et, st->elem)) {
-            size_t want = count * et->size;
+            size_t want = count * tmf_base(et)->size;
             size_t n = want < cd->size ? want : cd->size;
             memset(addr, 0, want);
             memcpy(addr, cd->addr, n);
@@ -647,6 +699,7 @@ static void tmf_storearray_n(lua_State *L, const CType *t, void *addr,
 static void tmf_pos_one(lua_State *L, const CType *t, void *addr,
                         int idx, int cast, int *next) {
     const CField *f;
+    t = tmf_base(t);
     if (*next < 0 || t->nfields <= 0) {
         return;
     }
@@ -672,6 +725,7 @@ static void tmf_pos_one(lua_State *L, const CType *t, void *addr,
 static void tmf_pos_fields(lua_State *L, const CType *t, void *addr,
                            int idx, int cast, int *next) {
     int i;
+    t = tmf_base(t);
     for (i = 0; i < t->nfields; i++) {
         const CField *f = &t->fields[i];
         if (*next < 0) {
@@ -706,6 +760,7 @@ static void tmf_pos_fields(lua_State *L, const CType *t, void *addr,
 static void tmf_named_fields(lua_State *L, const CType *t, void *addr,
                              int idx, int cast) {
     int i;
+    t = tmf_base(t);
     for (i = 0; i < t->nfields; i++) {
         const CField *f = &t->fields[i];
         if (f->name == NULL && f->type != NULL &&
@@ -762,6 +817,7 @@ static void tmf_storestruct(lua_State *L, const CType *t, void *addr,
 
 void tmf_store(lua_State *L, const CType *t, void *addr, int idx, int cast) {
     idx = lua_absindex(L, idx);
+    t = tmf_base(t);
     switch (t->kind) {
     case CT_INT:
     case CT_ENUM:
@@ -851,6 +907,7 @@ static const CType *tmf_member(lua_State *L, CData *cd, const char *name,
 ** so its declared size says nothing about where the data ends. */
 static int tmf_istail(const CType *t, const CType *ft, size_t off) {
     const CField *last;
+    t = tmf_base(t);
     if (ft->kind != CT_ARRAY || ft->isvla || ft->count > 1 ||
         t->kind != CT_STRUCT || t->nfields <= 0) {
         return 0;
@@ -897,24 +954,26 @@ static int tmf_index(lua_State *L) {
     }
     if (t->kind == CT_ARRAY) {
         const CType *et = t->elem;
-        if (et == NULL || et->size == 0) {
+        size_t esz = et != NULL ? tmf_base(et)->size : 0;
+        if (et == NULL || esz == 0) {
             tmf_badindex(L, cd, 2);
             return 0;
         }
         tmf_push(L, et,
                          (char *)cd->addr +
-                         (size_t)(i * (lua_Integer)et->size), 1);
+                         (size_t)(i * (lua_Integer)esz), 1);
         return 1;
     }
     if (t->kind == CT_PTR) {
         const CType *et = t->elem;
+        size_t esz = et != NULL ? tmf_base(et)->size : 0;
         void *base;
-        if (et == NULL || et->size == 0 || et->kind == CT_VOID) {
+        if (et == NULL || esz == 0 || et->kind == CT_VOID) {
             tmf_badindex(L, cd, 2);
             return 0;
         }
         base = tmf_addrvalue(cd);
-        tmf_push(L, et, (char *)base + (size_t)(i * (lua_Integer)et->size), 1);
+        tmf_push(L, et, (char *)base + (size_t)(i * (lua_Integer)esz), 1);
         return 1;
     }
     tmf_badindex(L, cd, 2);
@@ -952,8 +1011,9 @@ static int tmf_newindex(lua_State *L) {
     }
     if (t->kind == CT_ARRAY) {
         const CType *et = t->elem;
-        if (et == NULL || et->size == 0 || et->isconst || t->isconst) {
-            if (et != NULL && et->size != 0) {
+        size_t esz = et != NULL ? tmf_base(et)->size : 0;
+        if (et == NULL || esz == 0 || et->isconst || t->isconst) {
+            if (et != NULL && esz != 0) {
                 return luaL_error(L,
                                   "attempt to write to constant location");
             }
@@ -962,13 +1022,14 @@ static int tmf_newindex(lua_State *L) {
         }
         tmf_store(L, et,
                           (char *)cd->addr +
-                          (size_t)(i * (lua_Integer)et->size), 3, 0);
+                          (size_t)(i * (lua_Integer)esz), 3, 0);
         return 0;
     }
     if (t->kind == CT_PTR) {
         const CType *et = t->elem;
+        size_t esz = et != NULL ? tmf_base(et)->size : 0;
         void *base;
-        if (et == NULL || et->size == 0 || et->kind == CT_VOID) {
+        if (et == NULL || esz == 0 || et->kind == CT_VOID) {
             tmf_badindex(L, cd, 2);
             return 0;
         }
@@ -978,7 +1039,7 @@ static int tmf_newindex(lua_State *L) {
         base = tmf_addrvalue(cd);
         tmf_store(L, et,
                           (char *)base +
-                          (size_t)(i * (lua_Integer)et->size), 3, 0);
+                          (size_t)(i * (lua_Integer)esz), 3, 0);
         return 0;
     }
     tmf_badindex(L, cd, 2);
@@ -1006,24 +1067,26 @@ static int tmf_addsub(lua_State *L, int sub) {
     int bint = cb == NULL && tmf_intkey(L, 2, &ib);
     if (ca != NULL && tmf_isptrish(ca->type) && bint) {
         const CType *et = tmf_elemof(ca->type);
+        size_t esz = et != NULL ? tmf_base(et)->size : 0;
         void *p;
-        if (et == NULL || et->size == 0 || et->kind == CT_VOID) {
+        if (et == NULL || esz == 0 || et->kind == CT_VOID) {
             tmf_arith_error(L, 1, 2);
             return 0;
         }
         p = (char *)tmf_addrvalue(ca) +
-            (size_t)((sub ? -ib : ib) * (lua_Integer)et->size);
+            (size_t)((sub ? -ib : ib) * (lua_Integer)esz);
         tmf_pushptr(L, tmf_ptrtype(L, et), p);
         return 1;
     }
     if (!sub && aint && cb != NULL && tmf_isptrish(cb->type)) {
         const CType *et = tmf_elemof(cb->type);
+        size_t esz = et != NULL ? tmf_base(et)->size : 0;
         void *p;
-        if (et == NULL || et->size == 0 || et->kind == CT_VOID) {
+        if (et == NULL || esz == 0 || et->kind == CT_VOID) {
             tmf_arith_error(L, 1, 2);
             return 0;
         }
-        p = (char *)tmf_addrvalue(cb) + (size_t)(ia * (lua_Integer)et->size);
+        p = (char *)tmf_addrvalue(cb) + (size_t)(ia * (lua_Integer)esz);
         tmf_pushptr(L, tmf_ptrtype(L, et), p);
         return 1;
     }
@@ -1032,13 +1095,14 @@ static int tmf_addsub(lua_State *L, int sub) {
         const CType *ea = tmf_elemof(ca->type);
         const CType *eb = tmf_elemof(cb->type);
         ptrdiff_t diff;
-        if (ea == NULL || eb == NULL || ea->size == 0 ||
+        if (ea == NULL || eb == NULL || tmf_base(ea)->size == 0 ||
             ea->kind == CT_VOID || !tmf_sametype(ea, eb)) {
             tmf_arith_error(L, 1, 2);
             return 0;
         }
         diff = (char *)tmf_addrvalue(ca) - (char *)tmf_addrvalue(cb);
-        lua_pushinteger(L, (lua_Integer)(diff / (ptrdiff_t)ea->size));
+        lua_pushinteger(L,
+                        (lua_Integer)(diff / (ptrdiff_t)tmf_base(ea)->size));
         return 1;
     }
     tmf_arith_error(L, 1, 2);
@@ -1233,6 +1297,7 @@ static void tmf_badsize(lua_State *L, const CType *t) {
 ** anonymous members: its type and offset within t. */
 static const CType *tmf_first_leaf(const CType *t, size_t *off) {
     const CField *f;
+    t = tmf_base(t);
     *off = 0;
     if (t->nfields <= 0) {
         return NULL;
@@ -1253,6 +1318,7 @@ static const CType *tmf_first_leaf(const CType *t, size_t *off) {
 ** flatten, an anonymous union takes one. */
 static int tmf_leafcount(const CType *t) {
     int i, n = 0;
+    t = tmf_base(t);
     for (i = 0; i < t->nfields; i++) {
         const CField *f = &t->fields[i];
         if (f->name == NULL && f->type != NULL &&
@@ -1269,6 +1335,7 @@ static int tmf_leafcount(const CType *t) {
 static void tmf_arg_fields(lua_State *L, const CType *t, void *addr,
                            int first, int *nextarg, int last) {
     int i;
+    t = tmf_base(t);
     for (i = 0; i < t->nfields; i++) {
         const CField *f = &t->fields[i];
         if (*nextarg > last) {
@@ -1302,6 +1369,7 @@ static void tmf_arg_fields(lua_State *L, const CType *t, void *addr,
 static void tmf_inits(lua_State *L, const CType *t, void *addr, int first,
                       int narg, size_t effcount) {
     int n = narg - first + 1;
+    t = tmf_base(t);
     int i;
     size_t acount = 0;
     if (n <= 0) {
@@ -1333,7 +1401,8 @@ static void tmf_inits(lua_State *L, const CType *t, void *addr, int first,
             }
             else {
                 for (k = 0; k < acount; k++) {
-                    tmf_store(L, et, (char *)addr + k * et->size, idx, 0);
+                    tmf_store(L, et, (char *)addr +
+                              k * tmf_base(et)->size, idx, 0);
                 }
             }
             return;
@@ -1358,7 +1427,8 @@ static void tmf_inits(lua_State *L, const CType *t, void *addr, int first,
         }
         for (i = 0; i < n; i++) {
             tmf_store(L, t->elem,
-                      (char *)addr + (size_t)i * t->elem->size, first + i, 0);
+                      (char *)addr +
+                      (size_t)i * tmf_base(t->elem)->size, first + i, 0);
         }
         return;
     }
@@ -1378,13 +1448,13 @@ int tmf_ffi_new(lua_State *L) {
     if (t->kind == CT_ARRAY && t->isvla && t->isqmark) {
         lua_Integer count = tmf_argint(L, 2);
         size_t bytes;
-        if (count < 0 || t->elem == NULL || !t->elem->complete ||
-            (t->elem->size > 0 &&
-             (uint64_t)count > TMF_MAXSIZE / t->elem->size)) {
+        if (count < 0 || t->elem == NULL || !tmf_base(t->elem)->complete ||
+            (tmf_base(t->elem)->size > 0 &&
+             (uint64_t)count > TMF_MAXSIZE / tmf_base(t->elem)->size)) {
             tmf_badsize(L, t);
             return 0;
         }
-        bytes = (size_t)count * t->elem->size;
+        bytes = (size_t)count * tmf_base(t->elem)->size;
         /* The count lives in the cdata, not in a fresh type each time,
         ** so repeated [?] allocations do not leak arena types. */
         cd = tmf_owned(L, t, bytes);
@@ -1399,7 +1469,7 @@ int tmf_ffi_new(lua_State *L) {
             return 0;
         }
     }
-    else if (!t->complete) {
+    else if (!tmf_base(t)->complete) {
         tmf_badsize(L, t);
         return 0;
     }
@@ -1416,12 +1486,12 @@ int tmf_ffi_new(lua_State *L) {
         tmf_push(L, t, &tmp, 0);
         return 1;
     }
-    if (t->size > TMF_MAXSIZE) {
+    if (tmf_base(t)->size > TMF_MAXSIZE) {
         tmf_badsize(L, t);
         return 0;
     }
     cd = tmf_owned(L, t, t->kind == CT_PTR || t->kind == CT_FUNC ?
-                   sizeof(void *) : t->size);
+                   sizeof(void *) : tmf_base(t)->size);
     if (!lua_isnone(L, first)) {
         if (t->kind == CT_PTR || t->kind == CT_FUNC) {
             if (narg > first) {
@@ -1453,7 +1523,8 @@ int tmf_ffi_cast(lua_State *L) {
     if (t->kind == CT_VOID) {
         return luaL_argerror(L, 1, "invalid C type");
     }
-    if (!t->complete && !(t->kind == CT_PTR || t->kind == CT_FUNC)) {
+    if (!tmf_base(t)->complete &&
+        !(t->kind == CT_PTR || t->kind == CT_FUNC)) {
         tmf_badsize(L, t);
         return 0;
     }
@@ -1464,13 +1535,14 @@ int tmf_ffi_cast(lua_State *L) {
         tmf_push(L, t, &tmp, 0);
         return 1;
     }
-    if (t->size > TMF_MAXSIZE && t->kind != CT_PTR && t->kind != CT_FUNC) {
+    if (tmf_base(t)->size > TMF_MAXSIZE && t->kind != CT_PTR &&
+        t->kind != CT_FUNC) {
         tmf_badsize(L, t);
         return 0;
     }
     cd = tmf_owned(L, t,
                    t->kind == CT_PTR || t->kind == CT_FUNC ?
-                   sizeof(void *) : t->size);
+                   sizeof(void *) : tmf_base(t)->size);
     tmf_store(L, t, cd->addr, 2, 1);
     if (t->kind == CT_PTR || t->kind == CT_FUNC) {
         void *p;
@@ -1519,7 +1591,7 @@ int tmf_ffi_string(lua_State *L) {
             bound = (size_t)-1;
         }
         else {
-            bound = cd->type->size;
+            bound = tmf_base(cd->type)->size;
         }
     }
     else if (cd->type->kind == CT_PTR || cd->type->kind == CT_FUNC) {
@@ -1568,7 +1640,7 @@ static void *tmf_dstaddr(lua_State *L, int idx, size_t *bound) {
         return NULL;
     }
     if (cd->type->kind == CT_ARRAY) {
-        *bound = cd->type->size;
+        *bound = tmf_base(cd->type)->size;
     }
     return tmf_addrvalue(cd);
 }

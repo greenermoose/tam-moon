@@ -8,7 +8,11 @@
 ** registry (key "tmf.state"). Nothing frees a type, so no type is
 ** ever copied behind a holder's back: a const version is a fresh
 ** copy with isconst set, and a completed tag fills in the object
-** that earlier pointers already refer to.
+** that earlier pointers already refer to. A const copy of a struct,
+** union or enum also points at the original in orig, because the
+** copy is made while the original may still be incomplete; layout,
+** members, size, alignment and completeness are read from the
+** original through tmf_base.
 **
 ** The registry also holds the name tables: "tmf.types" (typedef
 ** names), "tmf.tags" ("struct S" and the like), "tmf.consts"
@@ -40,6 +44,7 @@ typedef struct CType {
     CField *fields;        /* members, or function parameters */
     int nfields;
     char *name;            /* tag, for messages */
+    struct CType *orig;    /* const copy of a tagged type: the original */
 } CType;
 
 typedef struct TmfBlock {
@@ -64,6 +69,13 @@ int tmf_table(lua_State *L, const char *key);
 
 CType *tmf_newtype(TmfState *st);
 CType *tmf_copytype(TmfState *st, const CType *t);
+
+/*
+** The original type behind a const copy of a struct, union or enum,
+** or the type itself. Layout, members, size, alignment and
+** completeness of a tagged type are read from its base.
+*/
+const CType *tmf_base(const CType *t);
 
 /*
 ** Type equality for declarations: pointer and array types match when

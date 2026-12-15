@@ -177,12 +177,25 @@ CType *tmf_copytype(TmfState *st, const CType *t) {
     return copy;
 }
 
+const CType *tmf_base(const CType *t) {
+    return t != NULL && t->orig != NULL ? t->orig : t;
+}
+
 static int tmf_sametype_rec(const CType *a, const CType *b, int depth) {
     int i;
     if (a == b) {
         return 1;
     }
-    if (a == NULL || b == NULL || depth > 100 || a->kind != b->kind) {
+    if (a == NULL || b == NULL || depth > 100) {
+        return 0;
+    }
+    /* A const copy of a tagged type is the tagged type itself. */
+    a = tmf_base(a);
+    b = tmf_base(b);
+    if (a == b) {
+        return 1;
+    }
+    if (a->kind != b->kind) {
         return 0;
     }
     switch (a->kind) {
@@ -399,6 +412,21 @@ static int tmf_layout_rec(CType *t, int packed, size_t alignmin,
         snprintf(err, errsz, "type is nested too deep");
         return -1;
     }
+    if (t->orig != NULL) {
+        /* Lay out the original, then mirror it into this copy, which
+        ** was made while the original may have been incomplete. */
+        CType *o = t->orig;
+        int r = tmf_layout_rec(o, packed, alignmin, err, errsz,
+                               depth + 1);
+        if (r == 0) {
+            t->fields = o->fields;
+            t->nfields = o->nfields;
+            t->size = o->size;
+            t->align = o->align;
+            t->complete = o->complete;
+        }
+        return r;
+    }
     switch (t->kind) {
     case CT_PTR:
         t->size = sizeof(void *);
@@ -515,8 +543,10 @@ int tmf_layout(CType *t, int packed, size_t alignmin,
 static const CType *tmf_field_rec(const CType *t, const char *name,
                                   size_t base, size_t *offset, int depth) {
     int i;
+    t = tmf_base(t);
     if (t == NULL || depth > 100 ||
-        (t->kind != CT_STRUCT && t->kind != CT_UNION)) {
+        (t->kind != CT_STRUCT && t->kind != CT_UNION) ||
+        t->fields == NULL) {
         return NULL;
     }
     for (i = 0; i < t->nfields; i++) {
