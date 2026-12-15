@@ -7,8 +7,9 @@ The language is exactly Lua 5.5. Anything the compiler does not handle
 runs in the normal interpreter.
 
 It is meant to replace LuaJIT, which speaks Lua 5.1, as the runtime for
-Tamlinux scripts. That needs an FFI library as well as speed; ROADMAP.md
-says which parts exist today.
+Tamlinux scripts. That needs an FFI library as well as speed. The ffi
+and bit modules exist now, in the part of LuaJIT's FFI that Tamlinux
+scripts use; arch/ffi.md lists the differences.
 
   Follows the tam-idol 1.8.0 standard.
 
@@ -48,7 +49,7 @@ WHERE THINGS ARE
   reviews/         reviews of the code
   src/lua/         Lua 5.5.1 with a few marked edits
   src/jit/         the compiler
-  src/ffi/         the start of the ffi module: calling C functions
+  src/ffi/         the ffi and bit modules: calling C functions
   src/dynasm/      the assembler it uses, from LuaJIT
   tests/lua/       the official Lua tests
   tests/luna/      small programs from luna, run in every JIT mode

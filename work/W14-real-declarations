@@ -1,0 +1,53 @@
+W14 REAL DECLARATIONS
+
+Date: 2026-12-15
+AI harness: Muse Code 1.4.28
+AI model: muse-ember-1.1
+Commits: the one with this file
+
+DONE
+
+  - Step 6 of plans/P04-ffi.md (0.4.0). PH04 is done.
+  - tools/collect-cdefs (run by build/tam-moon): walks the
+    folders given, finds Lua files that load ffi, and collects
+    each ffi.cdef whose argument is a string literal, or
+    literals joined by "..", including the pcall(ffi.cdef, ...)
+    form and a local cdef alias. It writes one file per source
+    into build/cdefs and only reads the folders given.
+    Collected texts are build output; nothing is committed.
+  - Corpus: the sibling tam-* repositories (tam-moon excluded)
+    plus libtam gave 367 Lua files, 99 loading ffi, 76 files
+    with literal cdefs and 104 cdef texts. A fresh tam-moon
+    and a fresh luajit ran each file: 75 parse in both with
+    identical sizeof and offsetof lines (71 struct and union
+    types, 308 fields); 1 is rejected by both, a uid_t with no
+    typedef in its file, which that script pcalls. No layout
+    differences remained.
+  - One parser difference, found by a fixture case: LuaJIT
+    lets a struct, union or enum specifier end the cdef text
+    with no ";" and no declarator. src/ffi/cparse.c now does
+    the same, and scalar-only text still needs a declarator
+    in both. Cases are in tests/ffi/layout.lua.
+  - arch/ffi.md now covers the whole ffi and bit modules,
+    with a Differences from LuaJIT table. README,
+    arch/README-arch, arch/data-structures.md and
+    arch/dependencies.md say the same, and ROADMAP marks
+    PH04 done.
+  - make test and make sanitize pass (ffi: 16 files ran, 10
+    compared with luajit, 0 failed). make bench shows no
+    benchmark more than 5% slower than the 0.3.6 table in
+    WHATNOW. idol-check is clean.
+
+FAILED
+
+  - The first collector smoke test found two bugs: an
+    absolute --out path was created relative to the working
+    directory, and pcall(ffi.cdef, "...") was missed. Both
+    are fixed; the fixture also checks that comments and
+    strings holding cdef text are not collected.
+
+HANDOFF
+
+  - Stop here: Claude reviews step 6 before P05, as the plan
+    says. After that review, P05 step 7 (measure real
+    scripts, 0.4.1) is next.

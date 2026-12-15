@@ -1,0 +1,450 @@
+#!/usr/bin/env tam-moon
+-- collect-cdefs: collect the literal ffi.cdef texts from Lua sources.
+--
+-- Usage:
+--   tam-moon tools/collect-cdefs [--out DIR] FOLDER...
+--
+-- For each Lua file under a folder that loads ffi (it requires "ffi"),
+-- take the text of each ffi.cdef call whose argument is a string
+-- literal, or literals joined by "..", and write one file per source
+-- into DIR (default: build/cdefs in this repository). The folders are
+-- only read. Collected files are build output; do not commit them.
+--
+-- This file runs under tam-moon: it uses tam-moon's own ffi to list
+-- directories. The dirent layout it declares is the Linux one; only
+-- the offset of d_name is used.
+
+local ffi = require("ffi")
+
+ffi.cdef[[
+struct TmfCollectDirent { char _pad[19]; char d_name[256]; };
+void *opendir(const char *name);
+void *readdir(void *dirp);
+int closedir(void *dirp);
+int mkdir(const char *path, unsigned int mode);
+char *realpath(const char *path, char *resolved);
+void free(void *ptr);
+]]
+
+local C = ffi.C
+
+-- Directory listing
+
+local function is_dir(path)
+    local dir = C.opendir(path)
+    if dir == nil then
+        return false
+    end
+    C.closedir(dir)
+    return true
+end
+
+local function list_names(path)
+    local dir = C.opendir(path)
+    if dir == nil then
+        return nil
+    end
+    local names = {}
+    while true do
+        local ent = C.readdir(dir)
+        if ent == nil then
+            break
+        end
+        local name = ffi.string(ffi.cast("struct TmfCollectDirent *",
+                                         ent).d_name)
+        if name ~= "." and name ~= ".." then
+            names[#names + 1] = name
+        end
+    end
+    C.closedir(dir)
+    table.sort(names)
+    return names
+end
+
+local function canon(path)
+    local result = C.realpath(path, nil)
+    if result == nil then
+        return path
+    end
+    local text = ffi.string(result)
+    C.free(result)
+    return text
+end
+
+local function walk(path, seen_dirs, out)
+    local key = canon(path)
+    if seen_dirs[key] then
+        return
+    end
+    seen_dirs[key] = true
+    local names = list_names(path)
+    if names == nil then
+        return
+    end
+    for _, name in ipairs(names) do
+        if name ~= ".git" then
+            local child = path .. "/" .. name
+            if is_dir(child) then
+                walk(child, seen_dirs, out)
+            elseif name:sub(-4) == ".lua" then
+                out[#out + 1] = child
+            end
+        end
+    end
+end
+
+-- Lua lexer: enough of the language to find cdef calls in real code
+-- and not in comments or strings. Tokens are
+-- {kind = "id"|"str"|"punct", value = ...}; strings are decoded.
+
+local function long_level(text, i)
+    if text:sub(i, i) ~= "[" then
+        return nil
+    end
+    local j = i + 1
+    while text:sub(j, j) == "=" do
+        j = j + 1
+    end
+    if text:sub(j, j) == "[" then
+        return j - i - 1, j + 1
+    end
+    return nil
+end
+
+local function skip_long(text, i, level, first)
+    local close = "]" .. string.rep("=", level) .. "]"
+    local found = text:find(close, first, true)
+    if found == nil then
+        return #text + 1
+    end
+    return found + #close
+end
+
+local function decode(raw)
+    local chunk = load("return " .. raw)
+    if chunk == nil then
+        return nil
+    end
+    local ok, value = pcall(chunk)
+    if not ok or type(value) ~= "string" then
+        return nil
+    end
+    return value
+end
+
+local function tokenize(text)
+    local tokens = {}
+    local i = 1
+    local n = #text
+    while i <= n do
+        local c = text:sub(i, i)
+        if c == "#" and i == 1 then
+            local nl = text:find("\n", i, true)
+            i = nl and (nl + 1) or (n + 1)
+        elseif c == "-" and text:sub(i + 1, i + 1) == "-" then
+            local level, first = long_level(text, i + 2)
+            if level ~= nil then
+                i = skip_long(text, i, level, first)
+            else
+                local nl = text:find("\n", i, true)
+                i = nl and (nl + 1) or (n + 1)
+            end
+        elseif c == "[" and long_level(text, i) ~= nil then
+            local level, first = long_level(text, i)
+            local after = skip_long(text, i, level, first)
+            local raw = text:sub(i, after - 1)
+            local value = decode(raw)
+            if value == nil then
+                return tokens
+            end
+            tokens[#tokens + 1] = { kind = "str", value = value }
+            i = after
+        elseif c == '"' or c == "'" then
+            local j = i + 1
+            while j <= n do
+                local ch = text:sub(j, j)
+                if ch == "\\" then
+                    j = j + 2
+                elseif ch == c then
+                    break
+                elseif ch == "\n" then
+                    break
+                else
+                    j = j + 1
+                end
+            end
+            if j > n or text:sub(j, j) ~= c then
+                return tokens
+            end
+            local raw = text:sub(i, j)
+            local value = decode(raw)
+            if value == nil then
+                return tokens
+            end
+            tokens[#tokens + 1] = { kind = "str", value = value }
+            i = j + 1
+        elseif c:match("[%a_]") then
+            local j = i
+            while j <= n and text:sub(j, j):match("[%w_]") do
+                j = j + 1
+            end
+            tokens[#tokens + 1] = { kind = "id", value = text:sub(i, j - 1) }
+            i = j
+        elseif c:match("%d") then
+            local j = i
+            while j <= n and text:sub(j, j):match("[%w%.]") do
+                j = j + 1
+            end
+            tokens[#tokens + 1] = { kind = "num", value = text:sub(i, j - 1) }
+            i = j
+        elseif c:match("%s") then
+            i = i + 1
+        else
+            local two = text:sub(i, i + 1)
+            if two == ".." then
+                tokens[#tokens + 1] = { kind = "punct", value = ".." }
+                i = i + 2
+            else
+                tokens[#tokens + 1] = { kind = "punct", value = c }
+                i = i + 1
+            end
+        end
+    end
+    return tokens
+end
+
+local function tok(tokens, i, kind, value)
+    local t = tokens[i]
+    if t == nil or t.kind ~= kind then
+        return false
+    end
+    return value == nil or t.value == value
+end
+
+-- Does a require of "ffi" start at token i (the require id)?
+local function require_ffi_at(tokens, i)
+    if not tok(tokens, i, "id", "require") then
+        return false, i
+    end
+    local j = i + 1
+    if tok(tokens, j, "punct", "(") then
+        j = j + 1
+    end
+    if tok(tokens, j, "str", "ffi") then
+        return true, j
+    end
+    return false, j
+end
+
+-- Literal string argument at token j: one literal, or literals
+-- joined by "..". Returns the text, or nil when not a literal.
+local function literal_at(tokens, j)
+    local parts = {}
+    local k = j
+    while true do
+        if not tok(tokens, k, "str") then
+            return nil, j
+        end
+        parts[#parts + 1] = tokens[k].value
+        k = k + 1
+        if tok(tokens, k, "punct", "..") and tok(tokens, k + 1, "str") then
+            k = k + 1
+        else
+            break
+        end
+    end
+    return table.concat(parts), k
+end
+
+-- Find the literal cdef texts in one source. Returns the list, and
+-- whether the file loads ffi at all.
+local function collect_from(text)
+    local tokens = tokenize(text)
+    local collected = {}
+    local loads_ffi = false
+    local ffi_names = { ffi = true }
+    local cdef_names = {}
+    local i = 1
+    while i <= #tokens do
+        local is_require = require_ffi_at(tokens, i)
+        if is_require then
+            loads_ffi = true
+        end
+        -- local NAME = require "ffi"  /  local NAME = <ffi>.cdef
+        if tok(tokens, i, "id", "local")
+            and tok(tokens, i + 1, "id")
+            and tok(tokens, i + 2, "punct", "=") then
+            local name = tokens[i + 1].value
+            if require_ffi_at(tokens, i + 3) then
+                ffi_names[name] = true
+            elseif tok(tokens, i + 3, "id")
+                and ffi_names[tokens[i + 3].value]
+                and tok(tokens, i + 4, "punct", ".")
+                and tok(tokens, i + 5, "id", "cdef") then
+                cdef_names[name] = true
+            end
+        -- NAME = require "ffi" (a global or upvalue assignment)
+        elseif tok(tokens, i, "id")
+            and tok(tokens, i + 1, "punct", "=")
+            and require_ffi_at(tokens, i + 2) then
+            ffi_names[tokens[i].value] = true
+        end
+        -- <ffi>.cdef <arg>  or  <cdef alias> <arg>
+        local arg_at = nil
+        if tok(tokens, i, "id") and ffi_names[tokens[i].value]
+            and tok(tokens, i + 1, "punct", ".")
+            and tok(tokens, i + 2, "id", "cdef") then
+            arg_at = i + 3
+        elseif tok(tokens, i, "id") and cdef_names[tokens[i].value] then
+            arg_at = i + 1
+        end
+        if arg_at ~= nil then
+            local j = arg_at
+            if tok(tokens, j, "punct", "(") or tok(tokens, j, "punct", ",") then
+                j = j + 1
+            end
+            local value = literal_at(tokens, j)
+            if value ~= nil then
+                collected[#collected + 1] = value
+            end
+        end
+        i = i + 1
+    end
+    return collected, loads_ffi
+end
+
+-- Output
+
+local function encode_name(path)
+    local parts = {}
+    for k = 1, #path do
+        local ch = path:sub(k, k)
+        if ch:match("[%w%.]") then
+            parts[#parts + 1] = ch
+        else
+            parts[#parts + 1] = string.format("_%02x", ch:byte())
+        end
+    end
+    return table.concat(parts)
+end
+
+local function mkdir_p(path)
+    local prefix = path:sub(1, 1) == "/" and "/" or ""
+    for part in path:gmatch("[^/]+") do
+        if prefix == "" or prefix == "/" then
+            prefix = prefix .. part
+        else
+            prefix = prefix .. "/" .. part
+        end
+        if C.mkdir(prefix, 511) ~= 0 and ffi.errno() ~= 17 then
+            return false, prefix
+        end
+    end
+    return true
+end
+
+local function write_collected(path, source, texts, outdir)
+    local base = encode_name(path)
+    if base:sub(1, 1) == "." then
+        base = "_" .. base
+    end
+    local name = outdir .. "/" .. base .. ".cdefs"
+    local f, err = io.open(name, "w")
+    if f == nil then
+        return nil, err
+    end
+    f:write("-- source: " .. source .. "\n")
+    f:write("-- cdef texts: " .. #texts .. "\n")
+    for _, text in ipairs(texts) do
+        f:write("--@@cdef@@\n")
+        f:write(text)
+        if text:sub(-1) ~= "\n" then
+            f:write("\n")
+        end
+    end
+    f:close()
+    return name
+end
+
+local function default_out()
+    local script = arg and arg[0] or ""
+    local dir = script:match("^(.*)/[^/]*$") or "."
+    return dir .. "/../build/cdefs"
+end
+
+local function usage()
+    io.stderr:write("usage: collect-cdefs [--out DIR] FOLDER...\n")
+    return 2
+end
+
+local function main(args)
+    local outdir = nil
+    local folders = {}
+    local i = 1
+    while i <= #args do
+        if args[i] == "--out" then
+            if args[i + 1] == nil then
+                return usage()
+            end
+            outdir = args[i + 1]
+            i = i + 2
+        elseif args[i]:sub(1, 1) == "-" then
+            return usage()
+        else
+            folders[#folders + 1] = args[i]
+            i = i + 1
+        end
+    end
+    if #folders == 0 then
+        return usage()
+    end
+    outdir = outdir or default_out()
+    local targets = {}
+    for _, folder in ipairs(folders) do
+        local root = folder
+        while #root > 1 and root:sub(-1) == "/" do
+            root = root:sub(1, -2)
+        end
+        if not is_dir(root) then
+            io.stderr:write("collect-cdefs: not a folder: " .. folder .. "\n")
+            return 1
+        end
+        walk(root, {}, targets)
+    end
+    table.sort(targets)
+    local ok, bad = mkdir_p(outdir)
+    if not ok then
+        io.stderr:write("collect-cdefs: cannot create " .. bad .. "\n")
+        return 1
+    end
+    local ffi_files = 0
+    local written = 0
+    local total = 0
+    for _, path in ipairs(targets) do
+        local f = io.open(path, "rb")
+        if f ~= nil then
+            local text = f:read("*a") or ""
+            f:close()
+            local texts, loads = collect_from(text)
+            if loads then
+                ffi_files = ffi_files + 1
+            end
+            if #texts > 0 then
+                local name, err = write_collected(path, path, texts, outdir)
+                if name == nil then
+                    io.stderr:write("collect-cdefs: " .. tostring(err) .. "\n")
+                    return 1
+                end
+                written = written + 1
+                total = total + #texts
+            end
+        end
+    end
+    io.stdout:write(string.format(
+        "collect-cdefs: %d lua file(s), %d load ffi, " ..
+        "%d file(s) written to %s, %d cdef text(s)\n",
+        #targets, ffi_files, written, outdir, total))
+    return 0
+end
+
+os.exit(main(arg))

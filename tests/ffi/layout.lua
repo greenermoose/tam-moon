@@ -261,4 +261,19 @@ off("struct Flex2", "struct Flex2", "d")
 print("sizeof vla with n", num(ffi.sizeof("int[?]", 10)))
 print("sizeof vla char with n", num(ffi.sizeof("char[?]", 7)))
 
+cdef("struct EofS { char c; int i; }")
+q("struct EofS", "struct EofS")
+off("struct EofS", "struct EofS", "i")
+
+cdef("union EofU { int i; char c[3]; }")
+q("union EofU", "union EofU")
+off("union EofU", "union EofU", "c")
+
+cdef("enum EofE { EOFEA = 3 }")
+q("enum EofE", "enum EofE")
+
+cdef("struct EofFwd")
+cdef("struct EofFwd { int v; };")
+q("struct EofFwd", "struct EofFwd")
+
 print("end of layout")

@@ -1,6 +1,6 @@
 # P04: FFI (PH04)
 
-- **Status:** in progress; steps 1 to 5 are done; the low-level call
+- **Status:** done (0.4.0); steps 1 to 6 are done; the low-level call
   and callback entry code exists (0.3.1); review R1 on steps 1 to 4
   is fixed in W9 (0.3.5); review R2 of those fixes is fixed in W10
 - **Goal:** let scripts written for LuaJIT's `ffi` run on tam-moon with
@@ -446,7 +446,7 @@ with mixed arguments through `testlib.c`), `callback-errors.lua`
 
 ## Step 6: real declarations, and the documents (version 0.4.0)
 
-Status: not started.
+Status: done (0.4.0).
 
 1. Write `tools/collect-cdefs` (Lua 5.5, run by `build/tam-moon`). Given
    folders, it finds Lua files that load `ffi`, takes the text of each

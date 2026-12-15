@@ -1883,6 +1883,12 @@ static int parse_declaration(Parser *p) {
         advance(p);
         return 0;
     }
+    /* LuaJIT lets a struct, union or enum specifier end the text. */
+    if (p->tok == TK_EOF && sp.base != NULL &&
+        (sp.base->kind == CT_STRUCT || sp.base->kind == CT_UNION ||
+         sp.base->kind == CT_ENUM)) {
+        return 0;
+    }
     for (;;) {
         Decl d;
         char *sym = NULL;

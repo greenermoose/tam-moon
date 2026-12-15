@@ -3,12 +3,12 @@ WHATNOW
 What tam-moon is doing now and what comes next. Read this first; revise
 it at the end of every session (work/README-work).
 
-Updated: 2026-12-15, with W13
+Updated: 2026-12-15, with W14
 
 
 STATE
 
-  Version 0.3.7 on dev. The compiler is complete and passed its targets.
+  Version 0.4.0 on dev. The compiler is complete and passed its targets.
   Step 1 of P04 is done (W5): require("bit") works, in package.preload
   and not as a global. Step 2 is done (W6): the C type parser works,
   and require("ffi") gives cdef, sizeof, alignof, offsetof, os, arch
@@ -45,32 +45,41 @@ STATE
   error in a callback reaches the outermost caller's pcall, and
   ffi.gc attaches a finalizer with a second cdata metatable.
   Signal handlers written in Lua are unsafe (arch/ffi.md).
+  Step 6 is done (W14): tools/collect-cdefs gathered the
+  literal cdef texts from the neighbouring tam-* repositories
+  and libtam (76 files, 104 texts); 75 parse in both tam-moon
+  and luajit with identical sizeof and offsetof lines, and 1
+  is rejected by both. The one parser difference found (a
+  struct, union or enum specifier alone at the end of the
+  cdef text) is fixed, with cases in tests/ffi/layout.lua.
+  arch/ffi.md describes the whole ffi and bit modules, with a
+  Differences from LuaJIT table. PH04 is done.
 
 
 NEXT
 
-  Steps 6 to 14 in plans P04, P05 and P06, one per session, with the
-  prompts in plans/P08-prompts.md. P04 step 6 is next (real
-  declarations and the documents, 0.4.0). Reviews R2 (W10) and
-  R3 (W11) are fixed.
+  Claude reviews step 6 before P05 (the plan says stop).
+  After that review, steps 7 to 14 in plans P05 and P06, one
+  per session, with the prompts in plans/P08-prompts.md.
+  P05 step 7 is next (measure real scripts, 0.4.1).
 
 
 BENCHMARKS
 
-  Version 0.3.6, median of five runs on one machine, in seconds.
+  Version 0.4.0, median of five runs on one machine, in seconds.
   Measured 2026-12-15 with make bench.
 
               tam-moon  lua5.5  luajit
-  calls          0.057   0.140   0.014
-  float-loop     0.035   0.326   0.035
-  sieve          0.061   0.186   0.067
-  fields         0.090   0.445   0.022
-  methods        0.286   0.680   0.014
-  closures       0.426   0.469   0.332
-  strings        1.577   1.723   0.794
+  calls          0.058   0.140   0.015
+  float-loop     0.035   0.325   0.035
+  sieve          0.048   0.158   0.064
+  fields         0.090   0.444   0.022
+  methods        0.287   0.689   0.014
+  closures       0.426   0.471   0.329
+  strings        1.514   1.674   0.771
   patterns       0.128   0.130   0.101
-  sort           0.084   0.095   0.098
-  byte-scan      0.087   0.333   0.039
+  sort           0.082   0.094   0.097
+  byte-scan      0.087   0.332   0.039
 
 
 WAITING FOR FRED
@@ -94,3 +103,10 @@ WATCH OUT
   - The 32 callback slots are not reused while a state lives, so
     a state making more than 32 callbacks raises an error; slots
     are freed when the state closes.
+  - tools/collect-cdefs collects only literal cdef arguments;
+    a dynamic cdef text is skipped, so a file that loads ffi
+    may produce no collected file. Collected texts are in
+    build/cdefs and are not committed.
+  - A struct, union or enum specifier alone may end a cdef
+    text with no ";" (LuaJIT allows it); scalar-only text
+    still needs a declarator.

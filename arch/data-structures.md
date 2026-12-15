@@ -13,3 +13,19 @@ Lua's own structures are unchanged except for the fields named here.
   every instruction, and the cells and loops below.
 - **`TmjCell`** (`tmj.h`): where one field access found its key last time.
 - **`TmjLoop`** (`tmj.h`): one loop's countdown, and its loop code.
+- **`CType`**, **`CField`** (`src/ffi/ctype.h`): a C type and one
+  struct, union or function member. Types are shared arena objects
+  owned by the `TmfState`; nothing frees them.
+- **`TmfState`** (`ctype.h`): the type arenas, the saved `errno`
+  value, the thread inside a call, and a pending callback error.
+  Kept in the registry under `tmf.state`.
+- **`CData`** (`src/ffi/cdata.c`): a cdata's type and the address of
+  its storage. Owned storage follows the header; a reference keeps
+  its parent in user value 1.
+- **`TmfCall`**, **`TmfCallbackFrame`** (`src/ffi/x64.h`): arguments
+  sorted into registers and stack words for one call, and the frame
+  a callback receives.
+- **Registry name tables** (`ctype.h`): `tmf.types`, `tmf.tags`,
+  `tmf.consts`, `tmf.funcs`, `tmf.vars` and `tmf.typecache` hold
+  typedefs, tags, constants, declared functions and variables, and
+  parsed type strings.
