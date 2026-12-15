@@ -154,4 +154,29 @@ status("void ptr from string", function() s.vp = "hi" end)
 status("void ptr from const char ptr",
        function() s.vp = ffi.cast("const char *", "hi") end)
 
+-- R2 finding 3: an enum with no negative enumerator is unsigned.
+ffi.cdef[[
+enum R2P { R2B = 1 };
+enum R2Big { R2BE = 0xffffffff };
+struct R2EnumHolder { enum R2P p; enum R2Big b; };
+]]
+local eh = ffi.new("struct R2EnumHolder")
+eh.p = -1
+print("unsigned enum neg stored", fi(eh.p))
+eh.b = ffi.C.R2BE
+print("unsigned enum big member", fi(eh.b))
+print("unsigned enum big eq const", eh.b == ffi.C.R2BE)
+
+-- R2 finding 6: pointers to pointers.
+ffi.cdef[[
+struct R2PP { const char **ccp; uint8_t **ucp; char **cp; };
+]]
+local pp = ffi.new("struct R2PP")
+local charpp = ffi.new("char *[1]")
+status("const charpp from char array",
+       function() pp.ccp = charpp end)
+status("uint8 charpp from char array",
+       function() pp.ucp = charpp end)
+status("charpp from char array", function() pp.cp = charpp end)
+
 print("end of convert")

@@ -2,7 +2,7 @@
 
 - **Status:** in progress; steps 1 to 4 are done; the low-level call
   and callback entry code exists (0.3.1); review R1 on steps 1 to 4
-  is fixed in W9 (0.3.5); review R2 of those fixes is open
+  is fixed in W9 (0.3.5); review R2 of those fixes is fixed in W10
 - **Goal:** let scripts written for LuaJIT's `ffi` run on tam-moon with
   few edits.
 

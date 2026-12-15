@@ -133,17 +133,14 @@ const CType *tmf_cdtypeof(lua_State *L, int idx) {
     return cd != NULL ? cd->type : NULL;
 }
 
-/* A cdata owning `size` bytes of storage after the header. Sixteen   */
-/* bytes of slack precede the storage, so a small negative index      */
-/* from the start does not land on the header, and sixteen follow it, */
-/* so the trailing array overflows LuaJIT scripts make stay inside    */
-/* the allocation.                                                     */
+/* A cdata owning `size` bytes of storage after the header, with no
+** slack around it, so a write past either end is visible. */
 static CData *tmf_owned(lua_State *L, const CType *t, size_t size) {
-    CData *cd = lua_newuserdatauv(L, sizeof(CData) + 16 + size + 16, 2);
+    CData *cd = lua_newuserdatauv(L, sizeof(CData) + size, 2);
     cd->type = t;
     cd->size = size;
     cd->istail = 0;
-    cd->addr = (char *)cd + sizeof(CData) + 16;
+    cd->addr = (char *)cd + sizeof(CData);
     luaL_getmetatable(L, "tmf.cdata");
     lua_setmetatable(L, -2);
     memset(cd->addr, 0, size);
@@ -362,6 +359,33 @@ static int tmf_ischar(const CType *t) {
     return t != NULL && t->kind == CT_INT && t->size == 1;
 }
 
+/* Compatibility below the first pointer level: the pointed-to types
+** must match in kind and size, signedness apart, and a const on a
+** pointed-to type must match exactly, because a mutable pointer to
+** it could be used to write through the const one. */
+static int tmf_innercompat(const CType *te, const CType *se, int cast) {
+    if (te == NULL || se == NULL) {
+        return 0;
+    }
+    if (te->isconst != se->isconst && !cast) {
+        return 0;
+    }
+    if (te->kind == CT_VOID || se->kind == CT_VOID) {
+        return te->kind == CT_VOID && se->kind == CT_VOID;
+    }
+    if ((te->kind == CT_INT || te->kind == CT_ENUM) &&
+        (se->kind == CT_INT || se->kind == CT_ENUM)) {
+        return te->size == se->size;
+    }
+    if (te->kind == CT_PTR && se->kind == CT_PTR) {
+        return tmf_innercompat(te->elem, se->elem, cast);
+    }
+    if (tmf_sametype(te, se)) {
+        return 1;
+    }
+    return 0;
+}
+
 /* Compatibility of a cdata source with a pointer target. The source   */
 /* element type and its constness come from how the source decays: a   */
 /* pointer decays to its element, an array to its element type, and a  */
@@ -404,6 +428,19 @@ static int tmf_ptrcompat(lua_State *L, const CType *te, int idx, int cast) {
         }
         return 1;
     }
+    if (te->kind == CT_PTR && se->kind == CT_PTR) {
+        /* Before the same-type test, which ignores the const on the
+        ** inner pointee. Dropping const from the inner pointer needs
+        ** a cast, as at the first level; below it,
+        ** tmf_innercompat applies. */
+        if (se->isconst && !te->isconst && !cast) {
+            return 0;
+        }
+        if (tmf_innercompat(te->elem, se->elem, cast)) {
+            return 1;
+        }
+        return cast ? 1 : 0;
+    }
     if (tmf_sametype(te, se)) {
         if (sconst && !te->isconst && !cast) {
             return 0;
@@ -425,11 +462,17 @@ static void tmf_storeptr(lua_State *L, const CType *t, void *addr,
         p = lua_touserdata(L, idx);
     }
     else if (ty == LUA_TFUNCTION) {
+        void *ca = NULL;
+        const CType *cft = NULL;
+        int iscfunc = tmf_cfuncaddr(L, idx, &ca, &cft);
+        if (iscfunc && cast) {
+            /* With a cast a C closure stands for its address as any
+            ** pointer. A Lua function never takes this path. */
+            memcpy(addr, &ca, sizeof ca);
+            return;
+        }
         if (te != NULL && te->kind == CT_FUNC) {
-            void *ca;
-            const CType *cft;
-            if (tmf_cfuncaddr(L, idx, &ca, &cft) &&
-                tmf_sametype(te, cft)) {
+            if (iscfunc && tmf_sametype(te, cft)) {
                 /* An ffi.C closure used as a function pointer stands
                 ** for the C function itself, so it takes no callback
                 ** slot. */
@@ -572,7 +615,14 @@ static void tmf_storearray_n(lua_State *L, const CType *t, void *addr,
         CData *cd = tmf_asdata(L, idx);
         const CType *st = cd->type;
         if (tmf_sametype(t, st)) {
-            size_t n = t->isvla ? cd->size : t->size;
+            size_t n;
+            if (st->isqmark) {
+                /* A [?] copies only by its count, which a shared
+                ** type does not carry, so it never converts. */
+                tmf_convert_error(L, idx, t);
+                return;
+            }
+            n = t->isvla ? cd->size : t->size;
             if (n > count * (et != NULL ? et->size : 0) && !t->isvla) {
                 n = t->size;
             }

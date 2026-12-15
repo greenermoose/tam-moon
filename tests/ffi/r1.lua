@@ -48,29 +48,6 @@ collectgarbage("collect")
 collectgarbage("collect")
 print("vla type no leak", rsskb() - rss0 < 8192)
 
--- Finding 13: ffi.C.name must hit the cache before dlsym. Compare the
--- ffi.C path against a local closure; both do the same C call.
-local function via()
-    local s = 0
-    for i = 1, 300000 do
-        s = s + ffi.C.getpid()
-    end
-    return s
-end
-
-local localfn = ffi.C.getpid
-local function direct()
-    local s = 0
-    for i = 1, 300000 do
-        s = s + localfn()
-    end
-    return s
-end
-
-local tv = math.min(via(), via())
-local td = math.min(direct(), direct())
-print("cache lookup fast", tv < td * 1.8 + 0.02)
-
 -- Finding 8: casts to integer from an array and from nil.
 local arr = ffi.new("int[2]")
 local addr = ffi.cast("intptr_t", arr)
@@ -111,6 +88,30 @@ status("metatable index bad arg",
            return debug.getmetatable(arr).__index(1, 2)
        end)
 print("getmetatable is ffi string", type(getmetatable(arr)) == "string")
+
+-- R2 finding 4: a library metatable must check its first argument.
+ffi.cdef[[
+extern int environ;
+]]
+status("lib metatable index bad arg",
+       function()
+           return debug.getmetatable(ffi.C).__index(5, "environ")
+       end)
+status("lib metatable newindex bad arg",
+       function()
+           return debug.getmetatable(ffi.C).__newindex(5, "environ", 1)
+       end)
+print("lib metatable protected", getmetatable(ffi.C) == "ffi")
+
+-- R2 finding 1: a [?] source never copies into another array. The
+-- source is larger than any slack around the destination, so a copy
+-- that ignored the destination size would be seen by the sanitizer.
+status("vla copy from vla",
+       function()
+           return ffi.new("int[?]", 2, ffi.new("int[?]", 1000, 7))
+       end)
+status("fixed copy from vla",
+       function() return ffi.new("int[3]", ffi.new("int[?]", 2, 7)) end)
 
 -- Finding 7: a trailing data[1] is read past its end (pointer.lua).
 -- Any other char array still stops at its own end, unlike LuaJIT.

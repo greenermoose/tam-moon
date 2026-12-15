@@ -3,7 +3,7 @@ WHATNOW
 What tam-moon is doing now and what comes next. Read this first; revise
 it at the end of every session (work/README-work).
 
-Updated: 2026-12-15, with W9
+Updated: 2026-12-15, with W10
 
 
 STATE
@@ -22,7 +22,14 @@ STATE
   and anonymous-member initialisers, the [?] type leak, pointer
   compatibility, copy, fill and string bounds, integer casts,
   signed enums, the function cache order, linker-script loading
-  in ffi.load, and the smaller differences in finding 14. Tests
+  in ffi.load, and the smaller differences in finding 14. Review
+  R2 on those fixes is fixed (W10): a [?] source never copies
+  into another array, ffi.load reads no script dlopen did not
+  find, enums without a negative enumerator are unsigned,
+  library metatables check argument 1, ffi.C closures cast to
+  any pointer type, pointer-to-pointer const rules match, the
+  timing check moved to tests/bench/, and cdata storage has no
+  slack around it. Tests
   are in tests/ffi/, shared with luajit plus r1.lua (tam-moon
   only). A string stored in void * now needs a cast, as in LuaJIT.
   By Fred's word (0.3.6), ffi.string reads a last member declared
@@ -33,7 +40,7 @@ NEXT
 
   Steps 5 to 14 in plans P04, P05 and P06, one per session, with the
   prompts in plans/P08-prompts.md. P04 step 5 is next (callbacks and
-  finalizers, 0.3.7); fix review R2 (reviews/R2-r1-fixes.md) first.
+  finalizers, 0.3.7); review R2 is fixed (W10).
   Plain Lua functions stored into function pointers still reach
   callback.c and raise there; ffi.C closures do not.
 
@@ -67,7 +74,9 @@ WATCH OUT
     tests/programs/ when changing the code generators.
   - ffi.copy, ffi.fill and flexible-member writes in LuaJIT
     scripts can run past the nominal C size. ffi.new storage has
-    16 bytes of slack after it; do not shrink that without
-    checking tests/ffi/r1.lua and the flex cases in new.lua.
+    no slack around it, so such writes are the caller's own
+    buffer to provide; tests that do this use a large enough
+    buffer (new.lua flex cases, pointer.lua negative index,
+    cdata-errors.lua copy/fill).
   - make sanitize only passes outside the agent sandbox
     (LeakSanitizer and ptrace); see W9.

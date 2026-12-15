@@ -1086,14 +1086,16 @@ static char *make_tag_key(Parser *p, const char *kw, const char *tag,
 
 static int parse_members(Parser *p, FieldVec *fv);
 
-static int parse_enumerators(Parser *p) {
+static int parse_enumerators(Parser *p, CType *t) {
     int64_t nextval = 0;
+    int hasneg = 0;
     for (;;) {
         const char *name;
         size_t namelen;
         int64_t cur = nextval;
         if (tok_is_punct(p, "}")) {
             advance(p);
+            t->isunsigned = hasneg ? 0 : 1;
             return 0;
         }
         if (p->tok == TK_EOF) {
@@ -1116,6 +1118,9 @@ static int parse_enumerators(Parser *p) {
                 return -1;
             }
             cur = (int64_t)v.u;
+        }
+        if (cur < 0) {
+            hasneg = 1;
         }
         register_const(p, name_cstr(p, name, namelen), cur);
         nextval = (int64_t)((uint64_t)cur + 1);
@@ -1194,7 +1199,7 @@ static int parse_tagged(Parser *p, int kind, Spec *sp, int type_string) {
         }
         advance(p);                  /* '{' */
         if (kind == CT_ENUM) {
-            if (parse_enumerators(p) < 0) {
+            if (parse_enumerators(p, t) < 0) {
                 p->depth--;
                 return -1;
             }

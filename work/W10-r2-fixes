@@ -1,0 +1,81 @@
+W10 R2 FIXES
+
+Date: 2026-12-15
+AI harness: Muse Code powered by muse-ember-1.1
+AI model: muse-ember-1.1
+Commits: the one with this file
+
+DONE
+
+  - Review R2 (reviews/R2-r1-fixes.md) findings 1 to 8 fixed
+    test-first, each with a test that failed before the fix:
+    finding 1 crashed the heap, 2 loaded a current-folder script,
+    3 and 6 differed from luajit, 4 segfaulted, and 5 refused
+    casts luajit accepts. Findings 7 and 8 are test and storage
+    changes, below. No finding was rejected.
+  - Finding 1: a [?] source never copies into another array;
+    tmf_storearray_n raises "cannot convert 'int [?]' to
+    'int [?]'" instead of copying the source size past the
+    destination. Tested in tests/ffi/r1.lua with a 1000-element
+    source into a 2-element destination, under make sanitize.
+    The test is in r1.lua (tam-moon only) because luajit faults
+    at exit with it in the shared new.lua.
+  - Finding 2: tmf_load reads a linker script only from the path
+    in dlopen's own error ("/usr/lib/libc.so: invalid ELF
+    header"); the folder list, including "", is gone, so a
+    script in the current folder is never read for a plain name.
+    Tested in tests/ffi/calls.lua (shared): a script in the
+    current folder naming the test library loads before the fix
+    and is refused after it. ffi.load("c") and ffi.load("m")
+    still load through their system scripts (tests/ffi/libc.lua).
+  - Finding 3: an enum gets isunsigned unless an enumerator is
+    negative (parse_enumerators records any negative value,
+    including by counting up from one). Tested in
+    tests/ffi/convert.lua (shared): enum P { B = 1 } stores -1
+    and reads 4294967295 back, and enum BigE { BE = 0xffffffff }
+    compares equal to ffi.C.BE. Negative enums still read -1
+    (existing tests in convert.lua and calls.lua).
+  - Finding 4: tmf_libindex and tmf_libnewindex check argument 1
+    with luaL_checkudata(L, 1, "tmf.lib"), and the library
+    metatable carries __metatable "ffi" as cdata does. Tested in
+    tests/ffi/r1.lua: __index(5, "environ") and __newindex with a
+    number first argument are errors, not a segfault.
+  - Finding 5: with a cast, an ffi.C closure stands for its C
+    address as any pointer type (tmf_storeptr, before the
+    callback path). Tested in tests/ffi/pointer.lua (shared):
+    cast to void *, to void (*)(void *) and to int * all accept
+    ffi.C functions, and a Lua function cast to void * is still
+    refused. Plain Lua functions aimed at a function pointer
+    still reach callback.c, as step 5 plans.
+  - Finding 6: pointer-to-pointer compatibility is decided below
+    the first level (tmf_innercompat): inner pointees must match
+    in kind and size, signedness apart, a const on a pointed-to
+    type must match exactly, and dropping const from the inner
+    pointer needs a cast. Tested in tests/ffi/convert.lua
+    (shared): const char ** refuses a char *[1] source,
+    uint8_t ** accepts it, char ** accepts it.
+  - Finding 7: the timing comparison left tests/ffi/r1.lua; the
+    measurement is tests/bench/cache-lookup.lua, which prints
+    both times and asserts nothing, and which make test does
+    not run. (The old test compared the two getpid sums, which
+    are equal, so it measured no time at all.)
+  - Finding 8: tmf_owned allocates no slack before or after the
+    storage. Tests that write past a nominal end now use a
+    buffer that is large enough: flexible members in
+    tests/ffi/new.lua (a char[64] backing buffer), the negative
+    index in tests/ffi/pointer.lua (a pointer into an int[2]
+    buffer), and copy/fill past char[8] in
+    tests/ffi/cdata-errors.lua (a char[16] buffer).
+
+FAILED
+
+  - make sanitize inside the agent sandbox: LeakSanitizer cannot
+    work under its ptrace rules, as in W9. Outside the sandbox
+    it passes, including FFI with sanitizers.
+
+HANDOFF
+
+  - Step 5 of P04 is next (callbacks and finalizers, 0.3.7), as
+    planned. It was not started here.
+  - VERSION stays 0.3.6: no step names a version for review
+    fixes, and 0.3.7 is step 5's.

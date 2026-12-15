@@ -254,7 +254,7 @@ static int tmf_libresult(lua_State *L) {
 }
 
 static int tmf_libindex(lua_State *L) {
-    TmfLib *lib = lua_touserdata(L, 1);
+    TmfLib *lib = luaL_checkudata(L, 1, "tmf.lib");
     const char *name = luaL_checkstring(L, 2);
     int entry;
     /* The function cache comes first, before any declaration search
@@ -314,7 +314,7 @@ static int tmf_libindex(lua_State *L) {
 }
 
 static int tmf_libnewindex(lua_State *L) {
-    TmfLib *lib = lua_touserdata(L, 1);
+    TmfLib *lib = luaL_checkudata(L, 1, "tmf.lib");
     const char *name = luaL_checkstring(L, 2);
     int entry = tmf_decl(L, "tmf.vars", name);
     if (lua_isnil(L, entry)) {
@@ -356,6 +356,8 @@ static void tmf_initlib(lua_State *L) {
         lua_setfield(L, -2, "__index");
         lua_pushcfunction(L, tmf_libnewindex);
         lua_setfield(L, -2, "__newindex");
+        lua_pushstring(L, "ffi");
+        lua_setfield(L, -2, "__metatable");
     }
     lua_pop(L, 1);
 }
@@ -405,28 +407,26 @@ static void *tmf_try_script(const char *path, int global) {
     return handle;
 }
 
-static void *tmf_dlopen_script(const char *name, int global) {
-    static const char *const dirs[] = {
-        "", "/usr/lib/", "/lib/", "/usr/local/lib/",
-        "/usr/lib/x86_64-linux-gnu/", "/lib/x86_64-linux-gnu/", NULL
-    };
-    int d;
-    for (d = 0; dirs[d] != NULL; d++) {
-        char path[4096];
-        size_t dl = strlen(dirs[d]);
-        size_t nl = strlen(name);
-        void *handle;
-        if (dl + nl + 1 > sizeof path) {
-            continue;
-        }
-        memcpy(path, dirs[d], dl);
-        memcpy(path + dl, name, nl + 1);
-        handle = tmf_try_script(path, global);
-        if (handle != NULL) {
-            return handle;
-        }
+/* The script dlopen rejected, named in its error the way glibc
+** reports it ("/usr/lib/libc.so: invalid ELF header"), is the only
+** file read as a script: a file dlopen did not find is never read. */
+static void *tmf_script_from_error(const char *err, int global) {
+    static const char suffix[] = ": invalid ELF header";
+    size_t elen, slen = sizeof suffix - 1;
+    char path[4096];
+    if (err == NULL) {
+        return NULL;
     }
-    return NULL;
+    elen = strlen(err);
+    if (elen <= slen || strcmp(err + elen - slen, suffix) != 0) {
+        return NULL;
+    }
+    if (elen - slen + 1 > sizeof path) {
+        return NULL;
+    }
+    memcpy(path, err, elen - slen);
+    path[elen - slen] = '\0';
+    return tmf_try_script(path, global);
 }
 
 /* A plain name gets a "lib" prefix and a ".so" suffix, as in LuaJIT:
@@ -437,7 +437,6 @@ static int tmf_load(lua_State *L) {
     int global = lua_toboolean(L, 2);
     char buf[4096];
     void *handle;
-    const char *err;
     if (strchr(name, '/') != NULL) {
         if (strlen(name) >= sizeof buf) {
             return luaL_argerror(L, 1, "library name too long");
@@ -465,12 +464,24 @@ static int tmf_load(lua_State *L) {
     (void)dlerror();
     handle = dlopen(buf, RTLD_NOW | (global ? RTLD_GLOBAL : RTLD_LOCAL));
     if (handle == NULL) {
-        handle = tmf_dlopen_script(buf, global);
-    }
-    if (handle == NULL) {
-        err = dlerror();
-        lua_pushstring(L, err != NULL ? err : "cannot load library");
-        return lua_error(L);
+        char errbuf[4096];
+        const char *e = dlerror();
+        errbuf[0] = '\0';
+        if (e != NULL) {
+            size_t el = strlen(e);
+            if (el >= sizeof errbuf) {
+                el = sizeof errbuf - 1;
+            }
+            memcpy(errbuf, e, el);
+            errbuf[el] = '\0';
+        }
+        /* Copy first: the script attempt calls dlopen again. */
+        handle = tmf_script_from_error(errbuf, global);
+        if (handle == NULL) {
+            lua_pushstring(L, errbuf[0] != '\0' ? errbuf :
+                           "cannot load library");
+            return lua_error(L);
+        }
     }
     tmf_newlib(L, handle);
     return 1;

@@ -121,12 +121,17 @@ print("char array longer string", ffi.string(cl, 3))
 local vt = ffi.new("int[?]", 2, {7, 8})
 print("vla init table", fi(vt[0]), fi(vt[1]), fi(ffi.sizeof(vt)))
 
-local fx = ffi.new("FlexNew")
+-- Flexible members are written past the nominal end, so these live
+-- in a buffer that is large enough for the data (R2 finding 8).
+local fxbuf = ffi.new("char[64]")
+local fx = ffi.cast("FlexNew *", fxbuf)[0]
 fx.data = "hello"
 print("flex string assign", ffi.string(fx.data))
 fx.data = {65, 66, 0}
 print("flex table assign", ffi.string(fx.data))
-local fx2 = ffi.new("FlexNew", {n = 2, data = "hi"})
+local fx2 = ffi.cast("FlexNew *", fxbuf)[0]
+fx2.n = 2
+fx2.data = "hi"
 print("flex named init", fi(fx2.n), ffi.string(fx2.data))
 
 print("sizeof cdata", fi(ffi.sizeof(p)))

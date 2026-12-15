@@ -17,6 +17,8 @@ end
 ffi.cdef[[
 typedef struct { int v; double w; } Pt;
 typedef struct { Pt pt[2]; const int cv; int arr[3]; } Bag;
+void free(void *);
+int abs(int);
 ]]
 
 local a = ffi.new("int[4]", {10, 20, 30, 40})
@@ -38,8 +40,10 @@ print("ptr eq self plus", p == p)
 print("ptr ne next", p == p + 1)
 print("array eq ptr", a == ffi.cast("int *", a))
 print("index float key", fi(a[1.0]), fi(a[1.9]))
-a[-1] = 5
-print("negative index", fi(a[-1]))
+local nbuf = ffi.new("int[2]")
+local na = ffi.cast("int *", nbuf + 1)
+na[-1] = 5
+print("negative index", fi(na[-1]))
 
 local bag = ffi.new("Bag")
 bag.pt[1].v = 17
@@ -107,6 +111,14 @@ status("ptr compare diff type",
 status("struct compare", function() return bag < bag end)
 status("struct plus int", function() return bag + 1 end)
 status("int minus ptr", function() return 1 - p end)
+status("cast void ptr from C free",
+       function() return ffi.cast("void *", ffi.C.free) end)
+status("cast funptr from C abs",
+       function() return ffi.cast("void (*)(void *)", ffi.C.abs) end)
+status("cast int ptr from C abs",
+       function() return ffi.cast("int *", ffi.C.abs) end)
+status("cast void ptr from lua func",
+       function() return ffi.cast("void *", function() end) end)
 status("length of array", function() return #a end)
 status("write const field", function() bag.cv = 1 end)
 status("write through const ptr",

@@ -142,6 +142,18 @@ loadtype("libxkbcommon.so.0")
 local ok = pcall(ffi.load, "tmf_no_such_lib_xyz")
 print("load missing", ok)
 
+-- R2 finding 2: a linker script in the current folder is not read
+-- for a plain library name.
+local tl = os.getenv("TMF_TESTLIB")
+if tl ~= nil then
+    local fh = assert(io.open("libtmr2nosuch.so", "w"))
+    fh:write("GROUP ( ", tl, " )\n")
+    fh:close()
+    local lok = pcall(ffi.load, "tmr2nosuch")
+    print("load cwd script", lok)
+    os.remove("libtmr2nosuch.so")
+end
+
 local ns = ffi.new("struct NegCallS")
 ns.e = -1
 print("neg enum member", fi(ns.e))

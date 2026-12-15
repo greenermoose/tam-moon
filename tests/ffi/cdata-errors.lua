@@ -61,7 +61,9 @@ status("string of void ptr no len",
 print("string of void ptr with len", ffi.string(ffi.cast("void *", a), 4))
 status("func ptr from lua function",
        function() return ffi.new("ErrCB", function() end) end)
-local ob = ffi.new("char[8]")
+-- These write past a nominal char[8]; the buffer is large enough
+-- for them (R2 finding 8).
+local ob = ffi.new("char[16]")
 status("copy past array", function() ffi.copy(ob, "12345678") end)
 status("copy len past array", function() ffi.copy(ob, "123456789", 9) end)
 status("fill past array", function() ffi.fill(ob, 9) end)
