@@ -43,6 +43,7 @@ An idea taken without its code goes in `ideas/`, not here.
 - **Here:** `tests/luna/` (509 programs, with their license)
 - **Changes:** none. We compare our own JIT modes with each other.
 - **Taken:** 2026-12-15
+
 ## Edits to Lua
 
 - `lua.c`: `-v` names the tam-moon version first; `--version` is the
@@ -52,8 +53,6 @@ An idea taken without its code goes in `ideas/`, not here.
 - `lstate.h`, `lstate.c`: the JIT's state, and where a call returns to.
 - `lvm.c`, `lvm.h`: the ways into compiled code; `forprep` and
   `pushclosure` are no longer private to the file.
-
-
 
 ## How to record a piece
 

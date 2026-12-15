@@ -102,6 +102,15 @@ void tmj_close(global_State *g) {
 void tmj_freeproto(global_State *g, Proto *p) {
     (void)g;
     if (p->jit != NULL) {
+        int i, j;
+        for (i = 0; i < p->jit->nloops; i++) {
+            for (j = 0; j < 3; j++) {
+                TmjArena *a = tmj_loops(p->jit)[i].arena[j];
+                if (a != NULL) {
+                    tmj_mfree(a);
+                }
+            }
+        }
         tmj_mfree(p->jit->arena);
         free(p->jit->cells);
         free(p->jit);
@@ -156,11 +165,13 @@ static int jit_status(lua_State *L) {
     const TmjState *J = G(L)->jit;
 
     lua_pushboolean(L, J->mode != TMJ_MODE_OFF);
-    lua_createtable(L, 0, 3);
+    lua_createtable(L, 0, 4);
     lua_pushinteger(L, (lua_Integer)J->compiled);
     lua_setfield(L, -2, "compiled");
     lua_pushinteger(L, (lua_Integer)J->failed);
     lua_setfield(L, -2, "failed");
+    lua_pushinteger(L, (lua_Integer)J->loops);
+    lua_setfield(L, -2, "loops");
     lua_pushinteger(L, (lua_Integer)J->mcode);
     lua_setfield(L, -2, "mcode");
     return 2;

@@ -1,6 +1,6 @@
 # P03: Baseline JIT (PH03)
 
-- **Status:** not started
+- **Status:** in progress
 - **Goal:** compile every common instruction.
 
 ## Versions

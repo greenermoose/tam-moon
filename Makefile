@@ -39,7 +39,7 @@ LDFLAGS += -Wl,-E $(EXTRA)
 LIBS = -lm -ldl
 
 LUA_OBJS := $(patsubst src/lua/%.c,$(B)/lua/%.o,$(wildcard src/lua/*.c))
-JIT_OBJS = $(B)/jit/tmj.o $(B)/jit/tmj_helpers.o $(B)/jit/tmj_x64.o
+JIT_OBJS = $(B)/jit/tmj.o $(B)/jit/tmj_helpers.o $(B)/jit/tmj_x64.o $(B)/jit/tmj_loop_x64.o
 OBJS = $(LUA_OBJS) $(JIT_OBJS)
 # A plain Lua, built first, runs DynASM.
 HOST_OBJS := $(patsubst src/lua/%.c,$(B)/host/%.o,$(filter-out src/lua/ltests.c,$(wildcard src/lua/*.c))) $(B)/host/tmj.o
@@ -66,12 +66,21 @@ $(B)/jit/%.o: src/jit/%.c Makefile VERSION
 	@mkdir -p $(@D)
 	$(CC) $(JIT_CFLAGS) $(CPPFLAGS) -MMD -MP -c -o $@ $<
 
-$(B)/jit/tmj_x64.o: $(B)/jit/tmj_x64.c Makefile
-	$(CC) $(JIT_CFLAGS) -Wno-unused-function $(CPPFLAGS) -MMD -MP -c -o $@ $<
+# By design, DynASM offsets null buffer pointers and writes machine code
+# unaligned, which x86 allows. It also expects int to wrap around.
+DYNASM_CFLAGS = -Wno-unused-function -fwrapv
+ifneq ($(findstring sanitize,$(EXTRA)),)
+DYNASM_CFLAGS += -fno-sanitize=pointer-overflow,alignment
+endif
 
-$(B)/jit/tmj_x64.c: src/jit/tmj_x64.dasc $(wildcard src/dynasm/*.lua) $(B)/host/lua
+.SECONDARY: $(B)/jit/tmj_x64.c $(B)/jit/tmj_loop_x64.c
+
+$(B)/jit/%_x64.o: $(B)/jit/%_x64.c Makefile
+	$(CC) $(JIT_CFLAGS) $(DYNASM_CFLAGS) $(CPPFLAGS) -MMD -MP -c -o $@ $<
+
+$(B)/jit/%_x64.c: src/jit/%_x64.dasc src/jit/tmj_x64.inc $(wildcard src/dynasm/*.lua) $(B)/host/lua
 	@mkdir -p $(@D)
-	LUA_PATH="src/dynasm/?.lua" $(B)/host/lua src/dynasm/dynasm.lua -o $@ $<
+	LUA_PATH="src/dynasm/?.lua" $(B)/host/lua src/dynasm/dynasm.lua -I src/jit -o $@ $<
 
 $(B)/host/lua: $(HOST_OBJS)
 	$(CC) -Wl,-E -o $@ $(HOST_OBJS) $(LIBS)
@@ -84,6 +93,9 @@ $(B)/host/tmj.o: src/jit/tmj.c Makefile VERSION
 	@mkdir -p $(@D)
 	$(CC) -std=c17 -O1 -DTMJ_DISABLE -DTAM_MOON_VERSION='"$(VERSION)"' -Isrc/lua -Isrc -MMD -MP -c -o $@ $<
 
+# Takes five minutes, most of it filling a million stack slots.
+SLOW = 1012_stack_edge_errors
+
 test:
 	+@$(RUN_SESSION) "tam-moon: test" $(MAKE) --no-print-directory _test
 
@@ -92,7 +104,7 @@ _test:
 	@$(RUN_STAGE) "Official tests, JIT off" sh tests/official.sh $(B)/tam-moon off
 	@$(RUN_STAGE) "Official tests, JIT on" sh tests/official.sh $(B)/tam-moon on
 	@$(RUN_STAGE) "Official tests, JIT always" sh tests/official.sh $(B)/tam-moon always
-	@$(RUN_STAGE) "Compare JIT modes" sh tests/compare.sh $(B)/tam-moon tests/luna
+	@$(RUN_STAGE) "Compare JIT modes" env SKIP=$(SLOW) sh tests/compare.sh $(B)/tam-moon tests/programs tests/luna
 
 # ltests.h turns on Lua's assertions and internal test library, and moves
 # the stack and collects garbage at every opportunity.
@@ -111,6 +123,7 @@ _sanitize:
 	@$(RUN_STAGE) "Assertions, JIT always" sh tests/official.sh build/check/tam-moon always
 	+@$(RUN_STAGE) "Build with sanitizers" $(MAKE) --no-print-directory B=build/san OPT="$(CHECK_OPT) -DLUAI_ASSERT" EXTRA="$(SAN)" binary
 	@$(RUN_STAGE) "Sanitizers, JIT always" sh tests/official.sh build/san/tam-moon always
+	@$(RUN_STAGE) "Sanitizers, compare JIT modes" env ASAN_OPTIONS=allocator_may_return_null=1:log_path=$(CURDIR)/build/san/asan SKIP=$(SLOW) sh tests/compare.sh build/san/tam-moon tests/programs tests/luna
 
 bench:
 	+@$(RUN_SESSION) "tam-moon: bench" $(MAKE) --no-print-directory _bench

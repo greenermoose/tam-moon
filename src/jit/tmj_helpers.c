@@ -10,6 +10,7 @@
 #if TMJ_ENABLED
 
 #include "jit/tmj_int.h"
+#include "jit/tmj_x64.h"
 
 #include "lapi.h"
 #include "ldebug.h"
@@ -563,6 +564,39 @@ void tmj_h_varargprep(lua_State *L, const Instruction *pc) {
     CallInfo *ci = L->ci;
     SAVEPC();
     luaT_adjustvarargs(L, ci, clLvalue(s2v(ci->func.p))->p);
+}
+
+/* A loop has run often: give it code for the types it uses now. */
+void tmj_h_hotloop(lua_State *L, const Instruction *pc) {
+    const Proto *cp = clLvalue(s2v(L->ci->func.p))->p;
+    Proto *p = (Proto *)cp;
+    TmjState *J = G(L)->jit;
+    const Instruction *at;
+    TmjLoop *loop = tmj_loops(p->jit);
+
+    for (at = p->code; at < pc; at++) {
+        loop += tmj_loopstart(p->code, (int)(at - p->code)) >= 0;
+    }
+    if (J->mode == TMJ_MODE_OFF) {
+        loop->count = TMJ_HOTLOOP;
+        return;
+    }
+    if (loop->tries >= TMJ_LOOPTRIES) {
+        return;   /* the count goes negative: not asked again for long */
+    }
+    loop->budget = TMJ_LOOPBUDGET;
+    if (tmj_compileloop(L, J, p, (int)(pc - p->code), loop) == 0) {
+        J->loops++;
+        loop->tries++;
+    } else {
+        loop->tries = TMJ_LOOPTRIES;
+    }
+}
+
+/* The loop's types keep changing. Forget its code and watch it again. */
+void tmj_h_droploop(TmjLoop *loop) {
+    loop->code = NULL;
+    loop->count = TMJ_HOTLOOP;
 }
 
 int tmj_h_trap(lua_State *L, const Instruction *pc) {

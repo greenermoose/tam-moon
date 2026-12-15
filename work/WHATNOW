@@ -3,17 +3,19 @@ WHATNOW
 What tam-moon is doing now and what comes next. Read this first; revise
 it at the end of every session (work/README-work).
 
-Updated: 2026-12-15, with W1
+Updated: 2026-12-15, with W2
 
 
 STATE
 
-  Version 0.0.0 on dev: the standard repository, no code yet.
+  Version 0.2.0 on dev. The compiler works and passed its speed target.
+  There is no ffi or bit module yet, so few Tamlinux scripts can run.
 
 
 NEXT
 
-  1. Import Lua 5.5.1 and its tests, unchanged (plans/P01-foundation.md).
+  1. Make calls and byte-scan faster (plans/P03-baseline-jit.md).
+  2. The ffi and bit modules (plans/P04-ffi.md).
 
 
 WAITING FOR FRED
@@ -24,3 +26,5 @@ WAITING FOR FRED
 WATCH OUT
 
   - The language is exactly Lua 5.5. Check results against plain lua.
+  - Sanitizers do not see inside generated code. Add cases to
+    tests/programs/ when changing the code generators.

@@ -1,0 +1,36 @@
+W2 PROOF
+
+Date: 2026-12-15
+AI harness: Claude Code 2.1.347
+AI model: claude-opus-5-5
+Commits: 7e10394, 908bc78, 1ecf340, 92b67f5, and the one with this file
+
+GUIDANCE
+
+  Fred, approving the plan: the float loop and the sieve must run at
+  least twice as fast as plain Lua, or work stops.
+
+  Fred: "Add luna to the ideas/ folder and see if luna has any good
+  ideas for tam-moon."
+
+DONE
+
+  - Lua 5.5.1 imported and built as tam-moon (0.1.0).
+  - A compiler for whole functions (0.1.1), then one for hot inner loops
+    that keeps numbers in CPU registers (0.2.0). See arch/jit.md.
+  - luna's 509 Lua 5.5 programs and our own types.lua, compared between
+    JIT modes.
+  - make test and make sanitize pass. Float loop 9.4x and sieve 3.4x as
+    fast as plain Lua 5.5; mean of the ten benchmarks 1.76x.
+
+FAILED
+
+  - The first compiler alone missed the target (1.6x and 1.4x).
+  - Compiling a loop's step as a constant made nested loops reject their
+    own code. The step is now read from its slot.
+
+HANDOFF
+
+  - Patterns and byte-scan run about 7% slower than plain Lua. PH03
+    allows 5%.
+  - Calls, methods and closures gain least. They come next.

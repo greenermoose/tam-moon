@@ -40,12 +40,26 @@ typedef struct TmjCell {
     uint16_t unused;
 } TmjCell;
 
+/* Per loop: code made for that loop alone, entered where it jumps back. */
+typedef struct TmjLoop {
+    const void *code;         /* NULL: none yet, or given up */
+    int32_t count;            /* iterations left before making some */
+    int32_t budget;           /* early exits left before dropping it */
+    int32_t tries;
+    int32_t unused;
+    struct TmjArena *arena[3];   /* where each try's code is, for freeing */
+} TmjLoop;
+
 typedef struct TmjCode {
     uint8_t *mc;        /* machine code, executable and read-only */
     size_t size;
     struct TmjArena *arena;
-    TmjCell *cells;
-    uint32_t entry[];   /* per bytecode instruction: offset into mc, or 0 */
+    TmjCell *cells;     /* ncells of these, then nloops TmjLoops */
+    int ncells;
+    int nloops;
+    /* Per bytecode instruction: the offset in mc where the interpreter may
+       enter, or 0. Then, again per instruction, the offset of its code. */
+    uint32_t entry[];
 } TmjCode;
 
 #if TMJ_ENABLED

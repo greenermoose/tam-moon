@@ -1,0 +1,74 @@
+# The JIT
+
+Lua compiles a script to bytecode, and the interpreter runs it. tam-moon
+also counts. Code that runs often is turned into x86-64 machine code, in
+two steps. Other CPUs use the interpreter.
+
+| Step | Unit | File | When |
+| --- | --- | --- | --- |
+| General code | a function | `tmj_x64.dasc` | 200 calls or loop passes |
+| Loop code | one inner loop | `tmj_loop_x64.dasc` | 100 further passes |
+
+## General code
+
+Each bytecode instruction becomes machine code that does the same thing to
+the same stack slots. The common case, such as adding two integers, is
+inline. Rare cases call a C helper in `tmj_helpers.c`, which mirrors the
+matching case in `luaV_execute`.
+
+Because values are always in their normal slots, the interpreter can take
+over before any instruction. Code goes back to it for hooks and for calls
+into functions that are not compiled.
+
+A chain of Lua calls uses one machine stack frame, however deep it gets.
+A compiled call jumps into the callee. The return address is kept in
+`CallInfo.u.l.jitret`, not on the machine stack, so errors and coroutines
+can discard frames as they always have.
+
+Field access remembers where a key was found last time (`TmjCell`) and
+checks that place first.
+
+## Loop code
+
+General code checks tags on every operation. A hot loop gets a second
+version, made for the types its variables have at that moment:
+
+1. Work out the type of every register before every instruction: integer,
+   float, table, or unknown. Where paths disagree, it is unknown.
+2. Give CPU registers to the known ones, most used first. Unknown ones
+   stay in their stack slots.
+3. Emit code that checks the types on entry and then works without tags.
+
+When a check fails, the code writes its CPU registers back to the stack
+slots and jumps to the general code for the same instruction. That
+instruction runs again from its start, so loop code does all its checks
+before it changes anything.
+
+After 5000 such exits the loop code is dropped and made again for the
+current types, at most three times.
+
+A loop gets this code only if it contains no call, no other loop, and
+nothing that can allocate memory. So the garbage collector never runs
+while a value is only in a CPU register.
+
+## Code memory
+
+Code lives in arenas that are writable while code is being added and
+executable afterwards, never both. Each Lua state has its own, up to
+64 MB. An arena is freed with the last function in it.
+
+## Control
+
+`-joff`, `-jon` and `-jalways` set the mode, and so does the environment
+variable `TAM_MOON_JIT`. `always` compiles everything at first use, which
+is how the tests find mistakes. In a script, `jit.off()` and `jit.on()`
+switch it, and `jit.status()` returns the mode and a table of counts.
+
+## Testing
+
+`make test` runs the official tests in all three modes. It then compares
+the output of about 500 small programs between modes.
+`tests/programs/types.lua` changes types, bounds and table shapes inside
+hot loops. `make sanitize` repeats this with Lua's internal assertions and
+with address and undefined-behavior checks. Those see the C code; they do
+not see inside generated code.

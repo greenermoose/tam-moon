@@ -27,16 +27,31 @@ BUILDING
   prints how long each stage took; TIMING=0 turns that off.
 
 
+RUNNING
+
+  tam-moon script.lua      run a script; options are the same as lua's
+  tam-moon -joff ...       without the compiler
+  tam-moon -jalways ...    compile everything at first use, for testing
+
+  TAM_MOON_JIT=off, on or always does the same as -j. In a script,
+  jit.off() and jit.on() switch the compiler and jit.status() reports
+  what it did. arch/jit.md explains how it works.
+
+
 WHERE THINGS ARE
 
   arch/            how the code is built, and why
   bugs/            one record per bug
-  ideas/           what we learn from Lua and LuaJIT
+  ideas/           what we learn from Lua, LuaJIT and luna
   plans/           one plan per phase
   playpen/         demos to run by hand
   reviews/         reviews of the code
   src/lua/         Lua 5.5.1 with a few marked edits
+  src/jit/         the compiler
+  src/dynasm/      the assembler it uses, from LuaJIT
   tests/lua/       the official Lua tests
+  tests/luna/      small programs from luna, run in every JIT mode
+  tests/programs/  our own, written to catch JIT mistakes
   tests/bench/     the benchmarks
   tools/           helper scripts for developing tam-moon
   work/            WHATNOW (read it first) and the work records

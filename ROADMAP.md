@@ -3,8 +3,8 @@
 `tam-moon` is Lua 5.5 with a just-in-time compiler, so that Tamlinux
 scripts use one Lua version and run faster than under plain `lua`.
 
-- **Current version:** `0.1.0` (branch `dev`)
-- **Progress:** 1 of 6 phases done. PH02 is in progress.
+- **Current version:** `0.2.0` (branch `dev`)
+- **Progress:** 2 of 6 phases done. PH03 is in progress.
 - **Versioning:** each phase ends at a minor version; patch versions are
   fixes and steps inside a phase.
 
@@ -13,8 +13,8 @@ scripts use one Lua version and run faster than under plain `lua`.
 | Phase | Versions | Goal | Plan | Status |
 | --- | --- | --- | --- | --- |
 | **PH01** | 0.0.0–0.1.0 | Standard repository; plain Lua 5.5.1 builds and passes its tests | [P01-foundation.md](plans/P01-foundation.md) | Done (2026-12-15) |
-| **PH02** | 0.2.0 | Prove the JIT on arithmetic and loops, or stop | [P02-proof.md](plans/P02-proof.md) | In progress |
-| **PH03** | 0.3.0 | Complete the baseline JIT | [P03-baseline-jit.md](plans/P03-baseline-jit.md) | Planned |
+| **PH02** | 0.2.0 | Prove the JIT on arithmetic and loops, or stop | [P02-proof.md](plans/P02-proof.md) | Done (2026-12-15) |
+| **PH03** | 0.3.0 | Complete the baseline JIT | [P03-baseline-jit.md](plans/P03-baseline-jit.md) | In progress |
 | **PH04** | 0.4.0 | FFI library and `bit` module | [P04-ffi.md](plans/P04-ffi.md) | Planned |
 | **PH05** | 0.5.0 | Direct calls and register use | [P05-fast-paths.md](plans/P05-fast-paths.md) | Planned |
 | **PH06** | 0.6.0 | Run two real scripts and compare with LuaJIT | [P06-migration-pilot.md](plans/P06-migration-pilot.md) | Planned |
@@ -25,7 +25,8 @@ scripts use one Lua version and run faster than under plain `lua`.
 - 2026-12-15: Start from the official Lua source, not from LuaJIT.
   LuaJIT packs values into 64 bits, which leaves no room for Lua 5.5's
   64-bit integers.
-- 2026-12-15: Stop after PH02 if the JIT cannot double loop speed.
+- 2026-12-15: Stop after PH02 if the JIT cannot double loop speed. It did: the float loop runs 9.4x and the
+  sieve 3.4x as fast as plain Lua.
 
 ## Phases and milestones
 
@@ -40,13 +41,13 @@ scripts use one Lua version and run faster than under plain `lua`.
 
 | Version | Milestone | Status |
 | --- | --- | --- |
-| **0.2.0** | Hot functions and loops compile; loops at least 2x faster than plain Lua | In progress |
+| **0.2.0** | Hot functions and loops compile; loops at least 2x faster than plain Lua | Done (2026-12-15) |
 
 ### Phase PH03: Baseline JIT (0.3.0) — [P03-baseline-jit.md](plans/P03-baseline-jit.md)
 
 | Version | Milestone | Status |
 | --- | --- | --- |
-| **0.3.0** | Fields, arrays, upvalues, methods, calls and returns compile | Planned |
+| **0.3.0** | Fields, arrays, upvalues, methods, calls and returns compile | In progress |
 
 ### Phase PH04: FFI (0.4.0) — [P04-ffi.md](plans/P04-ffi.md)
 

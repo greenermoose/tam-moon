@@ -7,6 +7,11 @@
 
 /* Entries and loop iterations before a function is compiled. */
 #define TMJ_HOT 200
+/* Further iterations before a loop gets code of its own, and after how many
+ * early exits that code is dropped and made again. */
+#define TMJ_HOTLOOP 100
+#define TMJ_LOOPBUDGET 5000
+#define TMJ_LOOPTRIES 3
 /* Functions longer than this stay interpreted. */
 #define TMJ_MAXCODE 20000
 /* Total machine code per Lua state. */
@@ -26,6 +31,7 @@ typedef struct TmjState {
     size_t mcode;        /* bytes mapped */
     unsigned compiled;   /* functions compiled so far */
     unsigned failed;
+    unsigned loops;      /* loops given code of their own */
     /* Shared code stubs. */
     int (*enter)(lua_State *L, CallInfo *ci, const void *addr);
     const void *exit_start;
@@ -42,6 +48,20 @@ uint8_t *tmj_malloc(TmjState *J, size_t size, TmjArena **arena);
 /* Make the arena executable again. Returns 0, or -1 on failure. */
 int tmj_mcommit(TmjArena *arena);
 void tmj_mfree(TmjArena *arena);
+
+static inline TmjLoop *tmj_loops(const TmjCode *c) {
+    return (TmjLoop *)(void *)(c->cells + c->ncells);
+}
+
+/* Offsets of each instruction's code; 0 if it was folded into another. */
+static inline uint32_t *tmj_addr(TmjCode *c, int n) {
+    return c->entry + n;
+}
+
+/* tmj_loop_x64.dasc: make code for the loop that instruction pc ends, for
+ * the types its variables have now. Returns 0, or -1 if it cannot. */
+int tmj_compileloop(lua_State *L, TmjState *J, Proto *p, int pc,
+                    TmjLoop *loop);
 
 /* tmj_x64.dasc. Both return 0, or -1 and leave the state unchanged. */
 int tmj_buildstubs(TmjState *J);
@@ -85,6 +105,8 @@ void tmj_h_closure(lua_State *L, const Instruction *pc);
 void tmj_h_vararg(lua_State *L, const Instruction *pc);
 void tmj_h_errnnil(lua_State *L, const Instruction *pc);
 void tmj_h_varargprep(lua_State *L, const Instruction *pc);
+void tmj_h_hotloop(lua_State *L, const Instruction *pc);
+void tmj_h_droploop(TmjLoop *loop);
 /* The frame's trap flag is set. Returns 1 if hooks need the interpreter;
  * pc is the next instruction to run. */
 int tmj_h_trap(lua_State *L, const Instruction *pc);

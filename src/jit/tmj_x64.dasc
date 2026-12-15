@@ -14,15 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "jit/tmj_int.h"
-
-#include "lfunc.h"
-#include "lgc.h"
-#include "lobject.h"
-#include "lopcodes.h"
-#include "lstate.h"
-#include "ltable.h"
-#include "lvm.h"
+#include "jit/tmj_x64.h"
 
 #define DASM_FDEF static
 #define DASM_CHECKS 1
@@ -34,34 +26,7 @@
 |.actionlist tmj_actions
 |.globals TMJ_G_
 
-/* Registers that keep their meaning everywhere in compiled code. All are
- * callee-saved, so calls into C preserve them. */
-|.define BASE, rbx        // first slot of the current frame
-|.define L, r12           // lua_State
-|.define CI, r13          // current CallInfo
-|.define CL, r14          // current closure
-|.define CELLS, r15       // this function's TmjCells
-|.define FRAMESIZE, 40
-
-#define SLOT(r) ((int)(r) * (int)sizeof(StackValue))
-#define TAG(r) (SLOT(r) + (int)offsetof(TValue, tt_))
-#define CELL(n) ((int)(n) * (int)sizeof(TmjCell))
-
-#define T_INT LUA_VNUMINT
-#define T_FLT LUA_VNUMFLT
-#define T_TAB ctb(LUA_VTABLE)
-#define T_SHR ctb(LUA_VSHRSTR)
-
-#define OFS_HOOKMASK ((int)offsetof(lua_State, hookmask))
-#define OFS_TRAP ((int)offsetof(CallInfo, u.l.trap))
-#define OFS_JITRET ((int)offsetof(CallInfo, u.l.jitret))
-#define ARRTAG ((int)sizeof(unsigned))   /* tags start after the hint */
-
-_Static_assert(sizeof(StackValue) == 16, "stack slots are 16 bytes");
-_Static_assert(sizeof(Value) == 8, "values are 8 bytes");
-_Static_assert(sizeof(l_signalT) == 4, "trap is tested as 32 bits");
-_Static_assert(offsetof(Node, u.value_) == 0, "node value comes first");
-_Static_assert(LUA_VNIL == 0, "nil's tag is zero");
+|.include tmj_x64.inc
 
 typedef struct Ctx {
     dasm_State *D;
@@ -69,6 +34,8 @@ typedef struct Ctx {
     const Instruction *code;
     int n;          /* instructions */
     int ncells;
+    int nloops;
+    int loopbase;   /* offset of the first TmjLoop from CELLS */
     int broken;     /* met something we cannot compile */
     uint8_t *skip;  /* instructions another one already covered */
     uint8_t *entry; /* instructions the interpreter may enter at */
@@ -151,15 +118,8 @@ static void loadimm(Ctx *C, uint64_t v) {
     }
 }
 
-static uint64_t bits(const TValue *k) {
-    uint64_t v;
-    memcpy(&v, &k->value_, sizeof v);
-    return v;
-}
-
-static int fits32(lua_Integer v) {
-    return v >= INT32_MIN && v <= INT32_MAX;
-}
+#define bits tmj_bits
+#define fits32 tmj_fits32
 
 static void loadconst(Ctx *C, const TValue *k, int r) {
     if (!ttisnil(k) && !ttisboolean(k)) {
@@ -933,12 +893,35 @@ static void ret(Ctx *C, int pc) {
     |.code
 }
 
+/*
+ * The end of a loop: go back to body, or to code made for this loop alone
+ * once there is some. Counts down to making it.
+ */
+static void loopback(Ctx *C, int pc, int body) {
+    int loop = C->loopbase + C->nloops++ * (int)sizeof(TmjLoop);
+
+    C->entry[body] = 1;
+    trapcheck(C, body, body);
+    |  mov rax, [CELLS + loop + offsetof(TmjLoop, code)]
+    |  test rax, rax
+    |  jnz >7
+    |  sub dword [CELLS + loop + offsetof(TmjLoop, count)], 1
+    |  jz >8
+    |  jmp =>body
+    |.cold
+    |7:
+    |  jmp rax
+    |8:
+    HELPER(C, pc, tmj_h_hotloop);
+    |  jmp =>body
+    |.code
+}
+
 static void forloop(Ctx *C, int pc) {
     Instruction i = C->code[pc];
     int a = GETARG_A(i);
     int body = pc + 1 - GETARG_Bx(i);
 
-    C->entry[body] = 1;
     |  cmp byte [BASE + TAG(a + 1)], T_INT
     |  jne >1
     |  sub qword [BASE + SLOT(a)], 1      // iterations left
@@ -946,8 +929,7 @@ static void forloop(Ctx *C, int pc) {
     |  mov rax, [BASE + SLOT(a + 1)]
     |  add [BASE + SLOT(a + 2)], rax
     |3:
-    trapcheck(C, body, body);
-    |  jmp =>body
+    loopback(C, pc, body);
     |.cold
     |2:
     |  mov qword [BASE + SLOT(a)], 0
@@ -1234,10 +1216,10 @@ static void instruction(Ctx *C, int pc) {
     case OP_JMP: {
         int to = pc + 1 + GETARG_sJ(i);
         if (to <= pc) {
-            C->entry[to] = 1;
-            trapcheck(C, to, to);
+            loopback(C, pc, to);
+        } else {
+            |  jmp =>to
         }
-        |  jmp =>to
         break;
     }
     case OP_EQ:
@@ -1300,11 +1282,9 @@ static void instruction(Ctx *C, int pc) {
         break;
     case OP_TFORLOOP: {
         int body = pc + 1 - GETARG_Bx(i);
-        C->entry[body] = 1;
         |  test byte [BASE + TAG(a + 3)], 0x0f
         |  jz =>pc + 1
-        trapcheck(C, body, body);
-        |  jmp =>body
+        loopback(C, pc, body);
         break;
     }
     case OP_SETLIST:
@@ -1343,20 +1323,14 @@ static void enter_frame(Ctx *C, const TmjCell *cells) {
     |  mov64 CELLS, (uintptr_t)cells
 }
 
-static int count_cells(const Proto *p) {
-    int pc, n = 0;
+static void count(const Proto *p, int *ncells, int *nloops) {
+    int pc;
 
+    *ncells = *nloops = 0;
     for (pc = 0; pc < p->sizecode; pc++) {
-        switch (GET_OPCODE(p->code[pc])) {
-        case OP_GETTABUP: case OP_GETFIELD: case OP_SELF:
-        case OP_SETTABUP: case OP_SETFIELD:
-            n++;
-            break;
-        default:
-            break;
-        }
+        *ncells += tmj_hascell(GET_OPCODE(p->code[pc]));
+        *nloops += tmj_loopstart(p->code, pc) >= 0;
     }
-    return n;
 }
 
 int tmj_compile(lua_State *L_, TmjState *J, Proto *p) {
@@ -1365,29 +1339,39 @@ int tmj_compile(lua_State *L_, TmjState *J, Proto *p) {
     TmjCode *out;
     size_t size;
     int n = p->sizecode;
-    int ncells = count_cells(p);
+    int ncells, nloops;
     int pc, rc = -1;
 
     (void)L_;
+    count(p, &ncells, &nloops);
     memset(C, 0, sizeof *C);
     C->p = p;
     C->code = p->code;
     C->n = n;
     C->skip = calloc((size_t)n + 2, 2);
-    out = calloc(1, sizeof *out + ((size_t)n + 1) * sizeof out->entry[0]);
+    out = calloc(1, sizeof *out + 2 * (size_t)n * sizeof out->entry[0]);
     if (C->skip == NULL || out == NULL) {
         free(C->skip);
         free(out);
         return -1;
     }
     C->entry = C->skip + n + 2;
-    out->cells = malloc(((size_t)ncells + 1) * sizeof *out->cells);
+    out->ncells = ncells;
+    out->nloops = nloops;
+    C->loopbase = CELL(ncells);
+    out->cells = malloc((size_t)ncells * sizeof *out->cells +
+                        (size_t)nloops * sizeof(TmjLoop) + 1);
     if (out->cells == NULL) {
         free(C->skip);
         free(out);
         return -1;
     }
-    memset(out->cells, 0xff, ((size_t)ncells + 1) * sizeof *out->cells);
+    memset(out->cells, 0xff, (size_t)ncells * sizeof *out->cells);
+    for (pc = 0; pc < nloops; pc++) {
+        TmjLoop *loop = &tmj_loops(out)[pc];
+        memset(loop, 0, sizeof *loop);
+        loop->count = J->mode == TMJ_MODE_ALWAYS ? 2 : TMJ_HOTLOOP;
+    }
 
     dasm_init(Dst, DASM_MAXSECTION);
     dasm_setupglobal(Dst, globals, TMJ_G__MAX);
@@ -1443,6 +1427,10 @@ int tmj_compile(lua_State *L_, TmjState *J, Proto *p) {
     }
     if (rc == 0) {
         for (pc = 0; pc < n; pc++) {
+            if (!C->skip[pc]) {
+                tmj_addr(out, n)[pc] =
+                    (uint32_t)dasm_getpclabel(Dst, (unsigned)pc);
+            }
             if (C->entry[pc]) {
                 out->entry[pc] =
                     (uint32_t)dasm_getpclabel(Dst, (unsigned)ENTRY(C, pc));

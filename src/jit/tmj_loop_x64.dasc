@@ -1,0 +1,1902 @@
+/*
+ * The x86-64 code generator for hot inner loops.
+ *
+ * tmj_x64.dasc compiles a function without knowing its types. This file
+ * makes a second version of one loop for the types its variables have when
+ * it gets hot. The types are checked once, on entry. Inside, numbers and
+ * tables stay in CPU registers, without tags.
+ *
+ * Whenever something is not as expected, the code writes its registers back
+ * to the Lua stack and jumps to the general code for the same instruction.
+ * That instruction then runs again from the start, so an instruction here
+ * must do all its checks before it changes anything.
+ *
+ * A loop can be compiled if it contains no other loop, no call, and only
+ * the instructions handled in op() below. The code in op() runs several
+ * times: first to find the type of every register before every instruction,
+ * and once more to emit code. arch/jit.md has the details.
+ */
+
+#include "jit/tmj.h"
+
+#if TMJ_ENABLED
+
+#include <stdlib.h>
+#include <string.h>
+
+#include "jit/tmj_x64.h"
+
+#define DASM_FDEF static
+#define DASM_CHECKS 1
+#include "dynasm/dasm_proto.h"
+#include "dynasm/dasm_x86.h"
+
+|.arch x64
+|.section code, cold
+|.actionlist tmj_loop_actions
+|.globals TMJ_LG_
+|.include tmj_x64.inc
+
+#define MAXLOOP 400
+#define MAXSLOTS 256
+
+/* What we know about a register before an instruction. ANY: the Lua stack
+ * holds the value and its tag. Otherwise a CPU register holds the value,
+ * and the stack may be out of date if the register is also marked dirty. */
+enum { ANY, INT, FLT, TAB, NONE = 0xff };
+
+typedef struct State {
+    uint8_t type[MAXSLOTS];
+    uint8_t dirty[MAXSLOTS];
+} State;
+
+typedef struct Loop {
+    dasm_State *D;
+    const Proto *p;
+    const Instruction *code;
+    const TmjCode *tier1;
+    const uint32_t *addr;    /* the general code for each instruction */
+    const TValue *k;
+    const StackValue *now;   /* the registers' values at this moment */
+    const LClosure *cl;
+    int first, last;         /* the loop's instructions */
+    int nslots;
+    int nlive;               /* registers from here up end with each pass */
+    int emit;                /* else only working out types */
+    int changed;
+    int failed;
+    int pc;                  /* the instruction being done */
+    int nstubs;
+    State *in;               /* before each instruction */
+    uint8_t *reached;
+    uint8_t *predict;        /* type of what each instruction loads */
+    uint8_t gpr[MAXSLOTS];   /* CPU register for INT and TAB, or NONE */
+    uint8_t fpr[MAXSLOTS];   /* and for FLT */
+    uint8_t nogpr[MAXSLOTS]; /* no CPU register left for this one */
+    uint8_t noxmm[MAXSLOTS];
+    unsigned usegpr[MAXSLOTS];
+    unsigned usexmm[MAXSLOTS];
+    uint8_t needexit[MAXLOOP + 1];
+    struct Stub {
+        State st;
+        int target;
+    } *stubs;
+    int maxstubs;
+} Loop;
+
+#define Dst &R->D
+
+/* CPU registers given to Lua registers. rax, rcx, rdx, r11, xmm0 and xmm1
+ * are scratch. No C function is called while these are in use. */
+static const uint8_t gprs[] = {5, 6, 7, 8, 9, 10};
+enum { RAX = 0, RCX = 1, RDX = 2, R11 = 11, FIRSTXMM = 2, NXMM = 14 };
+
+/* Labels: the loop's instructions, their early exits, then stubs. */
+#define AT(pc) ((pc) - R->first)
+#define EXIT(pc) (R->last - R->first + 1 + (pc) - R->first)
+#define STUB(n) (2 * (R->last - R->first + 1) + (n))
+
+/* ------------------------------------------------------------------ */
+/* Types */
+
+static int typeoftag(int tag) {
+    switch (tag) {
+    case T_INT: return INT;
+    case T_FLT: return FLT;
+    case T_TAB: return TAB;
+    default: return ANY;
+    }
+}
+
+static int tagoftype(int type) {
+    return type == INT ? T_INT : type == FLT ? T_FLT : T_TAB;
+}
+
+/* Give register r a type, or ANY if there is no CPU register for it. */
+static int settype(Loop *R, State *st, int r, int type) {
+    if (type == FLT ? R->noxmm[r] : type != ANY && R->nogpr[r]) {
+        type = ANY;
+    }
+    st->type[r] = (uint8_t)type;
+    st->dirty[r] = type != ANY;
+    if (!R->emit) {
+        if (type == FLT) {
+            R->usexmm[r]++;
+        } else if (type != ANY) {
+            R->usegpr[r]++;
+        }
+    }
+    return type;
+}
+
+/* Combine what reaches pc from here with what reached it before. */
+static void merge(Loop *R, const State *st, int pc) {
+    State *in = &R->in[AT(pc)];
+    int head = pc == R->first;
+    int r;
+
+    if (!R->reached[AT(pc)]) {
+        *in = *st;
+        R->reached[AT(pc)] = 1;
+        R->changed = 1;
+        return;
+    }
+    for (r = 0; r < (head ? R->nlive : R->nslots); r++) {
+        if (in->type[r] != ANY && in->type[r] != st->type[r]) {
+            in->type[r] = ANY;
+            in->dirty[r] = 0;
+            R->changed = 1;
+        }
+        if (in->type[r] != ANY && st->dirty[r] && !in->dirty[r]) {
+            in->dirty[r] = 1;
+            R->changed = 1;
+        }
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Leaving the loop, and joining paths */
+
+/* Write register r to the Lua stack. */
+static void flush(Loop *R, const State *st, int r) {
+    if (st->type[r] == ANY || !st->dirty[r]) {
+        return;
+    }
+    if (st->type[r] == FLT) {
+        |  movsd qword [BASE + SLOT(r)], xmm(R->fpr[r])
+    } else {
+        |  mov [BASE + SLOT(r)], Rq(R->gpr[r])
+    }
+    |  mov byte [BASE + TAG(r)], tagoftype(st->type[r])
+}
+
+static int inside(const Loop *R, int pc) {
+    return pc >= R->first && pc <= R->last;
+}
+
+/* Whether going to target means writing registers back first. */
+static int needsflush(const Loop *R, const State *st, int target) {
+    int r;
+
+    if (!inside(R, target)) {
+        return 1;
+    }
+    for (r = 0; r < (target == R->first ? R->nlive : R->nslots); r++) {
+        if (st->type[r] != ANY && st->dirty[r] &&
+            R->in[AT(target)].type[r] == ANY) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void flushfor(Loop *R, const State *st, int target) {
+    int r;
+    int n = target == R->first ? R->nlive : R->nslots;
+
+    for (r = 0; r < n; r++) {
+        if (!inside(R, target) || R->in[AT(target)].type[r] == ANY) {
+            flush(R, st, r);
+        }
+    }
+}
+
+static void general(Loop *R, int pc) {
+    const void *to = R->tier1->mc + R->addr[pc];
+    |  mov64 rax, (uintptr_t)to
+    |  jmp rax
+}
+
+/* The label to jump to for target. While typing, record the path. */
+static int edge(Loop *R, const State *st, int target) {
+    struct Stub *s;
+
+    if (!R->emit) {
+        if (inside(R, target)) {
+            merge(R, st, target);
+        } else if (R->addr[target] == 0) {
+            R->failed = 1;
+        }
+        return 0;
+    }
+    if (!needsflush(R, st, target)) {
+        return AT(target);
+    }
+    if (R->nstubs == R->maxstubs) {
+        R->failed = 1;
+        return 0;
+    }
+    s = &R->stubs[R->nstubs];
+    s->st = *st;
+    s->target = target;
+    return STUB(R->nstubs++);
+}
+
+/* Go to the instruction after this one, or the one after that. */
+static void fallthrough(Loop *R, const State *st, int target) {
+    if (R->emit) {
+        if (needsflush(R, st, target)) {
+            flushfor(R, st, target);
+        }
+        if (!inside(R, target)) {
+            general(R, target);
+        }
+    } else {
+        (void)edge(R, st, target);
+    }
+}
+
+/* The label that gives up on this instruction. */
+static int bail(Loop *R) {
+    R->needexit[AT(R->pc)] = 1;
+    return EXIT(R->pc);
+}
+
+/* ------------------------------------------------------------------ */
+/* Operands */
+
+/* A register's type, or for ANY the type to expect from its value now. */
+static int expect(const Loop *R, const State *st, int r) {
+    int t = st->type[r];
+    return t != ANY ? t : typeoftag(rawtt(s2v(R->now + r)));
+}
+
+static void use(Loop *R, const State *st, int r) {
+    if (!R->emit) {
+        if (st->type[r] == FLT) {
+            R->usexmm[r] += 2;
+        } else if (st->type[r] != ANY) {
+            R->usegpr[r] += 2;
+        }
+    }
+}
+
+/* The CPU register holding Lua register r, which has (or must turn out to
+ * have) the given integer or table type. Loads into scratch if needed. */
+static int getgpr(Loop *R, const State *st, int r, int type, int scratch) {
+    use(R, st, r);
+    if (st->type[r] == type) {
+        return R->gpr[r];
+    }
+    if (st->type[r] != ANY) {
+        R->failed = 1;
+        return scratch;
+    }
+    if (R->emit) {
+        int out = bail(R);
+        |  cmp byte [BASE + TAG(r)], tagoftype(type)
+        |  jne =>out
+        |  mov Rq(scratch), [BASE + SLOT(r)]
+    }
+    return scratch;
+}
+
+/* The same for a float; an integer is converted. */
+static int getxmm(Loop *R, const State *st, int r, int scratch) {
+    int t = expect(R, st, r);
+
+    use(R, st, r);
+    if (st->type[r] == FLT) {
+        return R->fpr[r];
+    }
+    if (t == INT) {
+        int g = getgpr(R, st, r, INT, RAX);
+        if (R->emit) {
+            |  xorps xmm(scratch), xmm(scratch)
+            |  cvtsi2sd xmm(scratch), Rq(g)
+        }
+    } else if (t == FLT) {
+        if (R->emit) {
+            int out = bail(R);
+            |  cmp byte [BASE + TAG(r)], T_FLT
+            |  jne =>out
+            |  movsd xmm(scratch), qword [BASE + SLOT(r)]
+        }
+    } else {
+        R->failed = 1;
+    }
+    return scratch;
+}
+
+static void constxmm(Loop *R, const TValue *k, int scratch) {
+    lua_Number n = ttisinteger(k) ? cast_num(ivalue(k)) : fltvalue(k);
+    uint64_t v;
+
+    memcpy(&v, &n, sizeof v);
+    if (v == 0) {
+        |  xorps xmm(scratch), xmm(scratch)
+    } else {
+        |  mov64 rax, v
+        |  movq xmm(scratch), rax
+    }
+}
+
+/* Register r gets the integer or table in CPU register g. */
+static void putgpr(Loop *R, State *st, int r, int type, int g) {
+    int t = settype(R, st, r, type);
+
+    if (!R->emit) {
+        return;
+    }
+    if (t == ANY) {
+        |  mov [BASE + SLOT(r)], Rq(g)
+        |  mov byte [BASE + TAG(r)], tagoftype(type)
+    } else if (R->gpr[r] != g) {
+        |  mov Rq(R->gpr[r]), Rq(g)
+    }
+}
+
+static void putxmm(Loop *R, State *st, int r, int x) {
+    int t = settype(R, st, r, FLT);
+
+    if (!R->emit) {
+        return;
+    }
+    if (t == ANY) {
+        |  movsd qword [BASE + SLOT(r)], xmm(x)
+        |  mov byte [BASE + TAG(r)], T_FLT
+    } else if (R->fpr[r] != x) {
+        |  movaps xmm(R->fpr[r]), xmm(x)
+    }
+}
+
+static void puttag(Loop *R, State *st, int r, int tag) {
+    settype(R, st, r, ANY);
+    if (R->emit) {
+        |  mov byte [BASE + TAG(r)], tag
+    }
+}
+
+static void putconst(Loop *R, State *st, int r, const TValue *k) {
+    if (ttisinteger(k)) {
+        if (R->emit) {
+            if (ivalue(k) == 0) {
+                |  xor eax, eax
+            } else {
+                |  mov64 rax, (uint64_t)ivalue(k)
+            }
+        }
+        putgpr(R, st, r, INT, RAX);
+    } else if (ttisfloat(k)) {
+        if (R->emit) {
+            constxmm(R, k, 0);
+        }
+        putxmm(R, st, r, 0);
+    } else {
+        if (R->emit && !ttisnil(k) && !ttisboolean(k)) {
+            |  mov64 rax, tmj_bits(k)
+            |  mov [BASE + SLOT(r)], rax
+        }
+        puttag(R, st, r, rawtt(k));
+    }
+}
+
+/* Load the value at [g + ofs], whose tag is at [tg + tofs], into r. g may
+ * be a scratch register. Its type should match what was predicted. */
+static void putmem(Loop *R, State *st, int r, int g, int ofs) {
+    int type = R->predict[AT(R->pc)];
+
+    if (type == FLT) {
+        if (R->emit) {
+            |  movsd xmm0, qword [Rq(g)+ ofs]
+        }
+        putxmm(R, st, r, 0);
+    } else if (type != ANY) {
+        if (R->emit) {
+            |  mov rax, [Rq(g)+ ofs]
+        }
+        putgpr(R, st, r, type, RAX);
+    } else {
+        settype(R, st, r, ANY);
+        if (R->emit) {   /* the tag is in r11 */
+            |  mov rax, [Rq(g)+ ofs]
+            |  mov [BASE + SLOT(r)], rax
+            |  mov byte [BASE + TAG(r)], r11b
+        }
+    }
+}
+
+/* Check the tag in r11 against the prediction. */
+static void checktagof(Loop *R) {
+    int type = R->predict[AT(R->pc)];
+    int out = bail(R);
+
+    if (type == ANY) {
+        |  test r11d, 0x0f
+        |  jz =>out
+    } else {
+        |  cmp r11b, tagoftype(type)
+        |  jne =>out
+    }
+}
+
+/* Decide once what type an instruction will load, from the value v that
+ * it would load now. */
+static void predict(Loop *R, const TValue *v) {
+    uint8_t *p = &R->predict[AT(R->pc)];
+
+    if (*p == NONE) {
+        *p = (uint8_t)(v == NULL ? ANY : typeoftag(rawtt(v)));
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Arithmetic */
+
+enum { A_ADD, A_SUB, A_MUL, A_MOD, A_POW, A_DIV, A_IDIV };
+
+typedef struct Opnd {
+    int reg;             /* -1 for a constant */
+    const TValue *k;
+} Opnd;
+
+static int opndtype(const Loop *R, const State *st, const Opnd *o) {
+    return o->reg >= 0 ? expect(R, st, o->reg) : typeoftag(rawtt(o->k));
+}
+
+static int opndxmm(Loop *R, const State *st, const Opnd *o, int scratch) {
+    if (o->reg >= 0) {
+        return getxmm(R, st, o->reg, scratch);
+    }
+    if (R->emit) {
+        constxmm(R, o->k, scratch);
+    }
+    return scratch;
+}
+
+/* rax = floor(rax / k), or the remainder, for k not 0 or -1 */
+static void divconst(Loop *R, int op, lua_Integer k) {
+    if (k > 0 && (k & (k - 1)) == 0) {
+        if (op == A_IDIV) {
+            |  sar rax, (int)__builtin_ctzll((unsigned long long)k)
+        } else if (tmj_fits32(k - 1)) {
+            |  and rax, (int32_t)(k - 1)
+        } else {
+            |  mov64 rcx, (uint64_t)(k - 1)
+            |  and rax, rcx
+        }
+        return;
+    }
+    |  mov64 rcx, (uint64_t)k
+    |  cqo
+    |  idiv rcx
+    |  test rdx, rdx
+    |  jz >2
+    |  mov r11, rdx
+    |  xor r11, rcx
+    |  jns >2
+    if (op == A_IDIV) {
+        |  sub rax, 1
+    } else {
+        |  add rdx, rcx
+    }
+    |2:
+    if (op == A_MOD) {
+        |  mov rax, rdx
+    }
+}
+
+static void arithint(Loop *R, State *st, int op, int a, const Opnd *b,
+                     const Opnd *c) {
+    int gb, gc = NONE, d;
+    lua_Integer k = 0;
+
+    if (b->reg < 0) {
+        R->failed = 1;
+        return;
+    }
+    gb = getgpr(R, st, b->reg, INT, RAX);
+    if (c->reg >= 0) {
+        gc = getgpr(R, st, c->reg, INT, RCX);
+    } else {
+        k = ivalue(c->k);
+    }
+    if (op == A_MOD || op == A_IDIV) {
+        if (c->reg >= 0 || k == 0 || k == -1) {
+            R->failed = 1;
+            return;
+        }
+        if (R->emit) {
+            |  mov rax, Rq(gb)
+            divconst(R, op, k);
+        }
+        putgpr(R, st, a, INT, RAX);
+        return;
+    }
+    if (!R->emit) {
+        settype(R, st, a, INT);
+        return;
+    }
+    if (c->reg < 0 && !tmj_fits32(k)) {
+        |  mov64 rcx, (uint64_t)k
+        gc = RCX;
+    }
+    /* Work in a's own register when that does not destroy c. */
+    d = settype(R, st, a, INT) == INT && R->gpr[a] != gc ? R->gpr[a] : RAX;
+    if (gc == NONE && op == A_MUL) {
+        |  imul Rq(d), Rq(gb), (int32_t)k
+    } else {
+        if (d != gb) {
+            |  mov Rq(d), Rq(gb)
+        }
+        if (gc == NONE) {
+            if (op == A_ADD) {
+                |  add Rq(d), (int32_t)k
+            } else {
+                |  sub Rq(d), (int32_t)k
+            }
+        } else if (op == A_ADD) {
+            |  add Rq(d), Rq(gc)
+        } else if (op == A_SUB) {
+            |  sub Rq(d), Rq(gc)
+        } else {
+            |  imul Rq(d), Rq(gc)
+        }
+    }
+    putgpr(R, st, a, INT, d);
+}
+
+static void arithflt(Loop *R, State *st, int op, int a, const Opnd *b,
+                     const Opnd *c) {
+    int xb, xc, d;
+
+    if (op == A_MOD || op == A_POW || op == A_IDIV) {
+        R->failed = 1;
+        return;
+    }
+    xb = opndxmm(R, st, b, 0);
+    xc = opndxmm(R, st, c, 1);
+    if (!R->emit) {
+        settype(R, st, a, FLT);
+        return;
+    }
+    d = settype(R, st, a, FLT) == FLT && R->fpr[a] != xc ? R->fpr[a] : 0;
+    if (d != xb) {
+        |  movaps xmm(d), xmm(xb)
+    }
+    switch (op) {
+    case A_ADD:
+        |  addsd xmm(d), xmm(xc)
+        break;
+    case A_SUB:
+        |  subsd xmm(d), xmm(xc)
+        break;
+    case A_MUL:
+        |  mulsd xmm(d), xmm(xc)
+        break;
+    default:
+        |  divsd xmm(d), xmm(xc)
+        break;
+    }
+    putxmm(R, st, a, d);
+}
+
+static void arith(Loop *R, State *st, int op, int a, const Opnd *b,
+                  const Opnd *c) {
+    int tb = opndtype(R, st, b);
+    int tc = opndtype(R, st, c);
+
+    if ((tb != INT && tb != FLT) || (tc != INT && tc != FLT)) {
+        R->failed = 1;
+    } else if (tb == INT && tc == INT && op != A_DIV && op != A_POW) {
+        arithint(R, st, op, a, b, c);
+    } else if (op == A_POW && c->reg < 0 &&
+               (ttisinteger(c->k) ? ivalue(c->k) == 2
+                                  : luai_numeq(fltvalue(c->k), 2))) {
+        int x = opndxmm(R, st, b, 0);
+        if (R->emit) {
+            |  movaps xmm1, xmm(x)
+            |  mulsd xmm1, xmm1
+        }
+        putxmm(R, st, a, 1);
+    } else {
+        arithflt(R, st, op, a, b, c);
+    }
+}
+
+/* & | ~ on integers */
+static void bitwise(Loop *R, State *st, OpCode op, int a, int b,
+                    const Opnd *c) {
+    int gb = getgpr(R, st, b, INT, RAX);
+    int gc = RCX;
+
+    if (c->reg >= 0) {
+        gc = getgpr(R, st, c->reg, INT, RCX);
+    } else if (!ttisinteger(c->k)) {
+        R->failed = 1;
+        return;
+    } else if (R->emit) {
+        |  mov64 rcx, (uint64_t)ivalue(c->k)
+    }
+    if (R->emit) {
+        if (gb != RAX) {
+            |  mov rax, Rq(gb)
+        }
+        if (op == OP_BAND) {
+            |  and rax, Rq(gc)
+        } else if (op == OP_BOR) {
+            |  or rax, Rq(gc)
+        } else {
+            |  xor rax, Rq(gc)
+        }
+    }
+    putgpr(R, st, a, INT, RAX);
+}
+
+static void shift(Loop *R, State *st, OpCode op, Instruction i) {
+    int s = GETARG_sC(i);
+    int gb = getgpr(R, st, GETARG_B(i), INT, RAX);
+
+    if (op == OP_SHRI) {
+        if (R->emit) {
+            if (gb != RAX) {
+                |  mov rax, Rq(gb)
+            }
+            if (s > 63 || s < -63) {
+                |  xor eax, eax
+            } else if (s >= 0) {
+                |  shr rax, s
+            } else {
+                |  shl rax, -s
+            }
+        }
+    } else {
+        int gc = op == OP_SHLI ? gb
+                               : getgpr(R, st, GETARG_C(i), INT, RCX);
+        if (R->emit) {
+            int out = bail(R);
+            if (gc != RCX) {
+                |  mov rcx, Rq(gc)
+            }
+            |  cmp rcx, 63
+            |  ja =>out
+            if (op == OP_SHLI) {
+                |  mov rax, s
+            } else if (gb != RAX) {
+                |  mov rax, Rq(gb)
+            }
+            if (op == OP_SHR) {
+                |  shr rax, cl
+            } else {
+                |  shl rax, cl
+            }
+        }
+    }
+    putgpr(R, st, GETARG_A(i), INT, RAX);
+}
+
+/* ------------------------------------------------------------------ */
+/* Conditions. The next instruction is a JMP, taken when the condition
+ * equals k. */
+
+enum { C_LT, C_LE, C_GT, C_GE, C_EQ };
+
+typedef struct Branch {
+    int k;
+    int yes, no;   /* labels */
+} Branch;
+
+static Branch branch(Loop *R, const State *st) {
+    Branch br;
+    int pc = R->pc;
+    int to = pc + 2 + GETARG_sJ(R->code[pc + 1]);
+
+    br.k = GETARG_k(R->code[pc]);
+    /* A backward jump is the loop's end, and does its own checks. */
+    br.yes = edge(R, st, to <= pc ? pc + 1 : to);
+    br.no = edge(R, st, pc + 2);
+    return br;
+}
+
+static void branch_int(Loop *R, const Branch *br, int cc) {
+    if (!br->k) {
+        static const uint8_t inverse[] = {C_GE, C_GT, C_LE, C_LT};
+        if (cc == C_EQ) {
+            |  jne =>br->yes
+            |  jmp =>br->no
+            return;
+        }
+        cc = inverse[cc];
+    }
+    switch (cc) {
+    case C_LT:
+        |  jl =>br->yes
+        break;
+    case C_LE:
+        |  jle =>br->yes
+        break;
+    case C_GT:
+        |  jg =>br->yes
+        break;
+    case C_GE:
+        |  jge =>br->yes
+        break;
+    default:
+        |  je =>br->yes
+        break;
+    }
+    |  jmp =>br->no
+}
+
+/* Compare floats; NaN makes every comparison false. */
+static void branch_flt(Loop *R, const Branch *br, int cc, int xa, int xb) {
+    int yes = br->k ? br->yes : br->no;   /* where "true" goes */
+    int no = br->k ? br->no : br->yes;
+
+    switch (cc) {
+    case C_LT:
+        |  ucomisd xmm(xb), xmm(xa)
+        |  ja =>yes
+        break;
+    case C_LE:
+        |  ucomisd xmm(xb), xmm(xa)
+        |  jae =>yes
+        break;
+    case C_GT:
+        |  ucomisd xmm(xa), xmm(xb)
+        |  ja =>yes
+        break;
+    case C_GE:
+        |  ucomisd xmm(xa), xmm(xb)
+        |  jae =>yes
+        break;
+    default:
+        |  ucomisd xmm(xa), xmm(xb)
+        |  jp =>no
+        |  je =>yes
+        break;
+    }
+    |  jmp =>no
+}
+
+/* Give up unless the integer in g converts to a float exactly. */
+static void checkexact(Loop *R, int g) {
+    int out = bail(R);
+
+    |  mov64 rcx, (uint64_t)1 << 53
+    |  mov r11, Rq(g)
+    |  add r11, rcx
+    |  add rcx, rcx
+    |  cmp r11, rcx
+    |  ja =>out
+}
+
+static void compare(Loop *R, State *st, int cc, const Opnd *a,
+                    const Opnd *b) {
+    int ta = opndtype(R, st, a);
+    int tb = opndtype(R, st, b);
+
+    if (ta == INT && tb == INT) {
+        int ga = getgpr(R, st, a->reg, INT, RAX);
+        int gb = b->reg >= 0 ? getgpr(R, st, b->reg, INT, RCX) : NONE;
+        Branch br = branch(R, st);
+        if (R->emit) {
+            if (gb != NONE) {
+                |  cmp Rq(ga), Rq(gb)
+            } else if (tmj_fits32(ivalue(b->k))) {
+                |  cmp Rq(ga), (int32_t)ivalue(b->k)
+            } else {
+                |  mov64 rcx, (uint64_t)ivalue(b->k)
+                |  cmp Rq(ga), rcx
+            }
+            branch_int(R, &br, cc);
+        }
+    } else if ((ta == INT || ta == FLT) && (tb == INT || tb == FLT)) {
+        int xa, xb;
+        Branch br;
+        if (ta == INT) {
+            int g = getgpr(R, st, a->reg, INT, RAX);
+            if (R->emit) {
+                checkexact(R, g);
+            }
+        }
+        if (tb == INT) {
+            if (b->reg >= 0) {
+                int g = getgpr(R, st, b->reg, INT, RAX);
+                if (R->emit) {
+                    checkexact(R, g);
+                }
+            } else if (ivalue(b->k) > 1000000 || ivalue(b->k) < -1000000) {
+                R->failed = 1;   /* rare; leave it to the general code */
+            }
+        }
+        xa = opndxmm(R, st, a, 0);
+        xb = opndxmm(R, st, b, 1);
+        br = branch(R, st);
+        if (R->emit) {
+            branch_flt(R, &br, cc, xa, xb);
+        }
+    } else {
+        R->failed = 1;
+    }
+}
+
+/* Register r against a constant that is not a number. */
+static void eqother(Loop *R, State *st, int r, const TValue *k) {
+    Branch br;
+
+    if (!ttisnil(k) && !ttisboolean(k) && !ttisshrstring(k)) {
+        R->failed = 1;
+        return;
+    }
+    br = branch(R, st);
+    if (!R->emit) {
+        return;
+    }
+    if (st->type[r] != ANY) {   /* a number or a table is never equal */
+        int to = br.k ? br.no : br.yes;
+        |  jmp =>to
+        return;
+    }
+    |  cmp byte [BASE + TAG(r)], rawtt(k)
+    if (ttisshrstring(k)) {
+        int no = br.k ? br.no : br.yes;
+        |  jne =>no
+        |  mov64 rax, tmj_bits(k)
+        |  cmp [BASE + SLOT(r)], rax
+    }
+    branch_int(R, &br, C_EQ);
+}
+
+static void equal(Loop *R, State *st, int a, const Opnd *b) {
+    Opnd oa;
+    int ta = expect(R, st, a);
+
+    oa.reg = a;
+    oa.k = NULL;
+    if (b->reg < 0 && !ttisnumber(b->k)) {
+        eqother(R, st, a, b->k);
+    } else if (b->reg < 0 && ta != INT && ta != FLT) {
+        R->failed = 1;
+    } else {
+        compare(R, st, C_EQ, &oa, b);
+    }
+}
+
+/* Test register r, and copy it to register a first if a is not -1. */
+static void test(Loop *R, State *st, int r, int a) {
+    State after = *st;
+    int k = GETARG_k(R->code[R->pc]);
+    int pc = R->pc;
+    int to = pc + 2 + GETARG_sJ(R->code[pc + 1]);
+    int truthy, falsy, no;
+
+    if (a >= 0) {
+        if (to <= pc) {
+            R->failed = 1;
+            return;
+        }
+        if (st->type[r] != ANY) {   /* always true; not worth handling */
+            R->failed = 1;
+            return;
+        }
+        settype(R, &after, a, ANY);
+    }
+    no = edge(R, st, pc + 2);
+    if (!R->emit) {
+        (void)edge(R, &after, to <= pc ? pc + 1 : to);
+        return;
+    }
+    if (st->type[r] != ANY) {
+        int l = k ? edge(R, &after, to <= pc ? pc + 1 : to) : no;
+        |  jmp =>l
+        return;
+    }
+    |  movzx r11d, byte [BASE + TAG(r)]
+    if (a >= 0) {
+        int yes = edge(R, &after, to);
+        |  test r11d, 0x0f
+        if (k) {
+            |  jz =>no
+            |  cmp r11b, LUA_VFALSE
+            |  je =>no
+        } else {
+            |  jz >1
+            |  cmp r11b, LUA_VFALSE
+            |  jne =>no
+            |1:
+        }
+        |  mov rax, [BASE + SLOT(r)]
+        |  mov [BASE + SLOT(a)], rax
+        |  mov byte [BASE + TAG(a)], r11b
+        |  jmp =>yes
+        return;
+    }
+    {
+        int yes = edge(R, &after, to <= pc ? pc + 1 : to);
+        truthy = k ? yes : no;
+        falsy = k ? no : yes;
+    }
+    |  test r11d, 0x0f
+    |  jz =>falsy
+    |  cmp r11b, LUA_VFALSE
+    |  je =>falsy
+    |  jmp =>truthy
+}
+
+/* ------------------------------------------------------------------ */
+/* Tables */
+
+static const Table *tablenow(const Loop *R, int r) {
+    const TValue *v = s2v(R->now + r);
+    return ttistable(v) ? hvalue(v) : NULL;
+}
+
+static const TValue *fieldnow(const Table *t, const TValue *key) {
+    const TValue *v;
+
+    if (t == NULL) {
+        return NULL;
+    }
+    v = luaH_Hgetshortstr((Table *)t, tsvalue(key));
+    return isempty(v) ? NULL : v;
+}
+
+static void predictarray(Loop *R, const Table *t, lua_Integer key) {
+    TValue v;
+
+    if (R->predict[AT(R->pc)] != NONE) {
+        return;
+    }
+    if (t != NULL && t->asize > 0) {
+        lua_Unsigned u = l_castS2U(key) - 1u;
+        if (u < t->asize && tagisempty(*getArrTag(t, u)) && u > 0) {
+            u--;   /* perhaps the next one to be filled in */
+        }
+        if (u >= t->asize) {
+            u = 0;
+        }
+        arr2obj(t, u, &v);
+        predict(R, &v);
+    } else {
+        predict(R, NULL);
+    }
+}
+
+/* rcx = the node that held key last time; gives up if it no longer does or
+ * has no value. r11 = the value's tag. Keeps the table register. */
+static void findfield(Loop *R, int t, const TValue *key) {
+    int out = bail(R);
+    int cell = 0, pc;
+
+    for (pc = 0; pc < R->pc; pc++) {
+        cell += tmj_hascell(GET_OPCODE(R->code[pc]));
+    }
+    |  movzx r11d, byte [Rq(t)+ offsetof(Table, lsizenode)]
+    |  cmp r11b, byte [CELLS + CELL(cell) + offsetof(TmjCell, lsize)]
+    |  jne =>out
+    |  mov ecx, [CELLS + CELL(cell) + offsetof(TmjCell, node)]
+    |  add rcx, [Rq(t)+ offsetof(Table, node)]
+    |  mov64 rdx, tmj_bits(key)
+    |  cmp [rcx + offsetof(Node, u.key_val)], rdx
+    |  jne =>out
+    |  cmp byte [rcx + offsetof(Node, u.key_tt)], T_SHR
+    |  jne =>out
+    |  movzx r11d, byte [rcx + offsetof(Node, u.tt_)]
+    |  test r11d, 0x0f
+    |  jz =>out
+}
+
+static void getfield(Loop *R, State *st, int a, int t, const TValue *key) {
+    if (R->emit) {
+        findfield(R, t, key);
+        checktagof(R);
+    }
+    putmem(R, st, a, RCX, 0);
+}
+
+/* t = the table in upvalue n. */
+static int tabup(Loop *R, int n) {
+    if (R->emit) {
+        int out = bail(R);
+        |  mov rax, [CL + offsetof(LClosure, upvals) + 8 * n]
+        |  mov rax, [rax + offsetof(UpVal, v.p)]
+        |  cmp byte [rax + offsetof(TValue, tt_)], T_TAB
+        |  jne =>out
+        |  mov rax, [rax]
+    }
+    return RAX;
+}
+
+/* Get the value to store ready: its tag in r11 if not known, its bits in
+ * xmm0 unless it has its own register. Gives up if the collector must hear
+ * about it. t = the table. Returns the type. */
+static int storevalue(Loop *R, const State *st, Instruction i, int t) {
+    int c = GETARG_C(i);
+
+    if (TESTARG_k(i)) {
+        const TValue *k = R->k + c;
+        if (R->emit && iscollectable(k)) {
+            int out = bail(R);
+            |  test byte [Rq(t)+ offsetof(GCObject, marked)], bitmask(BLACKBIT)
+            |  jnz =>out
+        }
+        return ANY;
+    }
+    use(R, st, c);
+    if (!R->emit) {
+        return st->type[c];
+    }
+    if (st->type[c] == TAB) {
+        int out = bail(R);
+        |  test byte [Rq(t)+ offsetof(GCObject, marked)], bitmask(BLACKBIT)
+        |  jnz =>out
+    } else if (st->type[c] == ANY) {
+        int out = bail(R);
+        |  movzx r11d, byte [BASE + TAG(c)]
+        |  test r11d, BIT_ISCOLLECTABLE
+        |  jz >1
+        |  test byte [Rq(t)+ offsetof(GCObject, marked)], bitmask(BLACKBIT)
+        |  jnz =>out
+        |1:
+        |  movsd xmm0, qword [BASE + SLOT(c)]
+    }
+    return st->type[c];
+}
+
+/* Store the value at [g + ofs]; every check has been done. Uses rax. */
+static void storebits(Loop *R, const State *st, Instruction i, int g,
+                      int ofs) {
+    int c = GETARG_C(i);
+
+    if (TESTARG_k(i)) {
+        uint64_t v = tmj_bits(R->k + c);
+        if (ttisnil(R->k + c) || ttisboolean(R->k + c)) {
+            return;   /* the tag says it all; spare the cache */
+        }
+        if (tmj_fits32((lua_Integer)v)) {
+            |  mov qword [Rq(g)+ ofs], (int32_t)(lua_Integer)v
+        } else {
+            |  mov64 rax, v
+            |  mov [Rq(g)+ ofs], rax
+        }
+    } else if (st->type[c] == FLT) {
+        |  movsd qword [Rq(g)+ ofs], xmm(R->fpr[c])
+    } else if (st->type[c] == ANY) {
+        |  movsd qword [Rq(g)+ ofs], xmm0
+    } else {
+        |  mov [Rq(g)+ ofs], Rq(R->gpr[c])
+    }
+}
+
+/* The tag to store, or -1 if it is in r11. */
+static int storetag(const Loop *R, const State *st, Instruction i) {
+    int c = GETARG_C(i);
+
+    if (TESTARG_k(i)) {
+        return rawtt(R->k + c);
+    }
+    return st->type[c] == ANY ? -1 : tagoftype(st->type[c]);
+}
+
+static void setfield(Loop *R, const State *st, Instruction i, int t,
+                     const TValue *key) {
+    int tag;
+
+    if (R->emit) {
+        findfield(R, t, key);
+    }
+    (void)storevalue(R, st, i, t);
+    if (!R->emit) {
+        return;
+    }
+    tag = storetag(R, st, i);
+    if (tag < 0) {
+        |  mov byte [rcx + offsetof(Node, u.tt_)], r11b
+    } else {
+        |  mov byte [rcx + offsetof(Node, u.tt_)], tag
+    }
+    storebits(R, st, i, RCX, 0);
+}
+
+/* rcx = key - 1, checked against the array part of t; rdx = the array. */
+static void arrayindex(Loop *R, int t, int gk, lua_Integer key) {
+    int out = bail(R);
+
+    if (gk == NONE) {
+        |  mov rcx, (int32_t)(key - 1)
+    } else {
+        |  lea rcx, [Rq(gk)-1]
+    }
+    |  mov edx, [Rq(t)+ offsetof(Table, asize)]
+    |  cmp rcx, rdx
+    |  jae =>out
+    |  mov rdx, [Rq(t)+ offsetof(Table, array)]
+}
+
+/* t[key], where the key is in register c, or is the constant in c */
+static void getarray(Loop *R, State *st, int a, int b, int c, int constant) {
+    const TValue *kv = s2v(R->now + c);
+    int t, gk = NONE;
+
+    predictarray(R, tablenow(R, b),
+                 constant ? c : ttisinteger(kv) ? ivalue(kv) : 1);
+    t = getgpr(R, st, b, TAB, RAX);
+    if (!constant) {
+        if (expect(R, st, c) != INT) {
+            R->failed = 1;
+            return;
+        }
+        gk = getgpr(R, st, c, INT, RCX);
+    }
+    if (R->emit) {
+        arrayindex(R, t, gk, c);
+        |  movzx r11d, byte [rdx + rcx + ARRTAG]
+        checktagof(R);
+        |  neg rcx
+        |  lea rdx, [rdx + rcx*8]
+    }
+    putmem(R, st, a, RDX, -8);
+}
+
+static void setarray(Loop *R, State *st, Instruction i, int constant) {
+    int b = GETARG_B(i);
+    int t = getgpr(R, st, GETARG_A(i), TAB, RAX);
+    int gk = NONE;
+    int tag;
+
+    if (!constant) {
+        if (expect(R, st, b) != INT) {
+            R->failed = 1;
+            return;
+        }
+        gk = getgpr(R, st, b, INT, RCX);
+    }
+    if (R->emit) {
+        int out = bail(R);
+        arrayindex(R, t, gk, b);
+        |  test byte [rdx + rcx + ARRTAG], 0x0f
+        |  jnz >2
+        |  cmp qword [Rq(t)+ offsetof(Table, metatable)], 0
+        |  jne =>out
+        |2:
+    }
+    (void)storevalue(R, st, i, t);
+    if (!R->emit) {
+        return;
+    }
+    tag = storetag(R, st, i);
+    if (tag < 0) {
+        |  mov byte [rdx + rcx + ARRTAG], r11b
+    } else {
+        |  mov byte [rdx + rcx + ARRTAG], tag
+    }
+    |  neg rcx
+    |  lea rdx, [rdx + rcx*8]
+    storebits(R, st, i, RDX, -8);
+}
+
+static void setupval(Loop *R, State *st, int a, int n) {
+    use(R, st, a);
+    if (!R->emit) {
+        return;
+    }
+    |  mov rdx, [CL + offsetof(LClosure, upvals) + 8 * n]
+    |  mov rdx, [rdx + offsetof(UpVal, v.p)]
+    if (st->type[a] == ANY || st->type[a] == TAB) {
+        int out = bail(R);
+        if (st->type[a] == TAB) {
+            |  jmp =>out
+            return;
+        }
+        |  movzx r11d, byte [BASE + TAG(a)]
+        |  test r11d, BIT_ISCOLLECTABLE
+        |  jnz =>out
+        |  mov rax, [BASE + SLOT(a)]
+        |  mov [rdx], rax
+        |  mov byte [rdx + offsetof(TValue, tt_)], r11b
+    } else {
+        if (st->type[a] == FLT) {
+            |  movsd qword [rdx], xmm(R->fpr[a])
+        } else {
+            |  mov [rdx], Rq(R->gpr[a])
+        }
+        |  mov byte [rdx + offsetof(TValue, tt_)], tagoftype(st->type[a])
+    }
+}
+
+/* ------------------------------------------------------------------ */
+
+/* The jump back to the start. Hooks need the general code. */
+static void back(Loop *R, State *st) {
+    if (R->emit) {
+        int out;
+        State s = *st;
+        /* Leaving here means the pass is complete: go on at the start. */
+        if (R->nstubs == R->maxstubs) {
+            R->failed = 1;
+            return;
+        }
+        R->stubs[R->nstubs].st = s;
+        R->stubs[R->nstubs].target = -1 - R->first;   /* general code */
+        out = STUB(R->nstubs++);
+        |  cmp dword [CI + OFS_TRAP], 0
+        |  jne =>out
+        if (needsflush(R, st, R->first)) {
+            flushfor(R, st, R->first);
+        }
+        |  jmp =>AT(R->first)
+    } else {
+        (void)edge(R, st, R->first);
+    }
+}
+
+static void forloop(Loop *R, State *st, Instruction i) {
+    int a = GETARG_A(i);
+    const TValue *step = s2v(R->now + a + 1);
+    int gn, gi, done;
+
+    /* The step never changes, and the entry check sees to its type. */
+    if (!ttisinteger(step) || st->type[a] != INT || st->type[a + 2] != INT) {
+        R->failed = 1;
+        return;
+    }
+    gn = getgpr(R, st, a, INT, RAX);
+    gi = getgpr(R, st, a + 2, INT, RAX);
+    done = edge(R, st, R->pc + 1);
+    st->dirty[a] = st->dirty[a + 2] = 1;
+    if (R->emit) {
+        |  test Rq(gn), Rq(gn)
+        |  jz =>done
+        |  sub Rq(gn), 1
+        |  add Rq(gi), [BASE + SLOT(a + 1)]
+    }
+    back(R, st);
+}
+
+/* Do one instruction: work out types, or emit code. */
+static void op(Loop *R, State *st) {
+    int pc = R->pc;
+    Instruction i = R->code[pc];
+    OpCode o = GET_OPCODE(i);
+    int a = GETARG_A(i);
+    const TValue *k = R->k;
+    Opnd x, y;
+    TValue imm;
+    int next = pc + 1;
+
+    x.k = y.k = NULL;
+    switch (o) {
+    case OP_MOVE: {
+        int b = GETARG_B(i);
+        int t = st->type[b];
+        use(R, st, b);
+        if (t == FLT) {
+            putxmm(R, st, a, R->fpr[b]);
+        } else if (t != ANY) {
+            putgpr(R, st, a, t, R->gpr[b]);
+        } else {
+            settype(R, st, a, ANY);
+            if (R->emit) {
+                |  mov rax, [BASE + SLOT(b)]
+                |  movzx ecx, byte [BASE + TAG(b)]
+                |  mov [BASE + SLOT(a)], rax
+                |  mov byte [BASE + TAG(a)], cl
+            }
+        }
+        break;
+    }
+    case OP_LOADI:
+        setivalue(&imm, GETARG_sBx(i));
+        putconst(R, st, a, &imm);
+        break;
+    case OP_LOADF:
+        setfltvalue(&imm, cast_num(GETARG_sBx(i)));
+        putconst(R, st, a, &imm);
+        break;
+    case OP_LOADK:
+        putconst(R, st, a, k + GETARG_Bx(i));
+        break;
+    case OP_LOADFALSE:
+        puttag(R, st, a, LUA_VFALSE);
+        break;
+    case OP_LFALSESKIP:
+        puttag(R, st, a, LUA_VFALSE);
+        next = -1;
+        if (R->emit) {
+            int to = edge(R, st, pc + 2);
+            |  jmp =>to
+        } else {
+            (void)edge(R, st, pc + 2);
+        }
+        break;
+    case OP_LOADTRUE:
+        puttag(R, st, a, LUA_VTRUE);
+        break;
+    case OP_LOADNIL: {
+        int b;
+        for (b = GETARG_B(i); b >= 0; b--) {
+            puttag(R, st, a++, LUA_VNIL);
+        }
+        break;
+    }
+    case OP_GETUPVAL: {
+        int n = GETARG_B(i);
+        predict(R, R->cl->upvals[n]->v.p);
+        if (R->emit) {
+            |  mov rcx, [CL + offsetof(LClosure, upvals) + 8 * n]
+            |  mov rcx, [rcx + offsetof(UpVal, v.p)]
+            |  movzx r11d, byte [rcx + offsetof(TValue, tt_)]
+            if (R->predict[AT(pc)] != ANY) {
+                checktagof(R);
+            }
+        }
+        putmem(R, st, a, RCX, 0);
+        break;
+    }
+    case OP_SETUPVAL:
+        setupval(R, st, a, GETARG_B(i));
+        break;
+    case OP_GETTABUP: {
+        const TValue *up = R->cl->upvals[GETARG_B(i)]->v.p;
+        predict(R, fieldnow(ttistable(up) ? hvalue(up) : NULL,
+                            k + GETARG_C(i)));
+        getfield(R, st, a, tabup(R, GETARG_B(i)), k + GETARG_C(i));
+        break;
+    }
+    case OP_GETFIELD: {
+        int b = GETARG_B(i);
+        if (expect(R, st, b) != TAB) {
+            R->failed = 1;
+            break;
+        }
+        predict(R, fieldnow(tablenow(R, b), k + GETARG_C(i)));
+        getfield(R, st, a, getgpr(R, st, b, TAB, RAX), k + GETARG_C(i));
+        break;
+    }
+    case OP_GETTABLE: case OP_GETI:
+        if (expect(R, st, GETARG_B(i)) != TAB) {
+            R->failed = 1;
+            break;
+        }
+        getarray(R, st, a, GETARG_B(i), GETARG_C(i), o == OP_GETI);
+        break;
+    case OP_SETTABUP:
+        setfield(R, st, i, tabup(R, a), k + GETARG_B(i));
+        break;
+    case OP_SETFIELD:
+        if (expect(R, st, a) != TAB) {
+            R->failed = 1;
+            break;
+        }
+        setfield(R, st, i, getgpr(R, st, a, TAB, RAX), k + GETARG_B(i));
+        break;
+    case OP_SETTABLE: case OP_SETI:
+        if (expect(R, st, a) != TAB) {
+            R->failed = 1;
+            break;
+        }
+        setarray(R, st, i, o == OP_SETI);
+        break;
+    case OP_ADDI:
+        x.reg = GETARG_B(i);
+        y.reg = -1;
+        setivalue(&imm, GETARG_sC(i));
+        y.k = &imm;
+        arith(R, st, A_ADD, a, &x, &y);
+        next = pc + 2;   /* skip the MMBIN */
+        break;
+    case OP_ADDK: case OP_SUBK: case OP_MULK: case OP_MODK:
+    case OP_POWK: case OP_DIVK: case OP_IDIVK:
+        x.reg = GETARG_B(i);
+        y.reg = -1;
+        y.k = k + GETARG_C(i);
+        arith(R, st, (int)(o - OP_ADDK), a, &x, &y);
+        next = pc + 2;
+        break;
+    case OP_ADD: case OP_SUB: case OP_MUL: case OP_MOD:
+    case OP_POW: case OP_DIV: case OP_IDIV:
+        x.reg = GETARG_B(i);
+        y.reg = GETARG_C(i);
+        arith(R, st, (int)(o - OP_ADD), a, &x, &y);
+        next = pc + 2;
+        break;
+    case OP_BANDK: case OP_BORK: case OP_BXORK:
+    case OP_BAND: case OP_BOR: case OP_BXOR: {
+        int constant = o <= OP_BXORK;
+        y.reg = constant ? -1 : GETARG_C(i);
+        y.k = constant ? k + GETARG_C(i) : NULL;
+        if (expect(R, st, GETARG_B(i)) != INT ||
+            opndtype(R, st, &y) != INT) {
+            R->failed = 1;
+            break;
+        }
+        bitwise(R, st, (OpCode)(constant ? o - OP_BANDK + OP_BAND : o), a,
+                GETARG_B(i), &y);
+        next = pc + 2;
+        break;
+    }
+    case OP_SHLI: case OP_SHRI: case OP_SHL: case OP_SHR:
+        if (expect(R, st, GETARG_B(i)) != INT ||
+            ((o == OP_SHL || o == OP_SHR) &&
+             expect(R, st, GETARG_C(i)) != INT)) {
+            R->failed = 1;
+            break;
+        }
+        shift(R, st, o, i);
+        next = pc + 2;
+        break;
+    case OP_UNM: {
+        int b = GETARG_B(i);
+        int t = expect(R, st, b);
+        if (t == INT) {
+            int g = getgpr(R, st, b, INT, RAX);
+            if (R->emit) {
+                if (g != RAX) {
+                    |  mov rax, Rq(g)
+                }
+                |  neg rax
+            }
+            putgpr(R, st, a, INT, RAX);
+        } else if (t == FLT) {
+            int xr = getxmm(R, st, b, 0);
+            if (R->emit) {
+                |  movq rax, xmm(xr)
+                |  btc rax, 63
+                |  movq xmm0, rax
+            }
+            putxmm(R, st, a, 0);
+        } else {
+            R->failed = 1;
+        }
+        break;
+    }
+    case OP_BNOT: {
+        int g;
+        if (expect(R, st, GETARG_B(i)) != INT) {
+            R->failed = 1;
+            break;
+        }
+        g = getgpr(R, st, GETARG_B(i), INT, RAX);
+        if (R->emit) {
+            if (g != RAX) {
+                |  mov rax, Rq(g)
+            }
+            |  not rax
+        }
+        putgpr(R, st, a, INT, RAX);
+        break;
+    }
+    case OP_NOT: {
+        int b = GETARG_B(i);
+        if (st->type[b] != ANY) {
+            puttag(R, st, a, LUA_VFALSE);
+            break;
+        }
+        if (R->emit) {
+            |  movzx ecx, byte [BASE + TAG(b)]
+            |  mov eax, LUA_VTRUE
+            |  mov edx, LUA_VFALSE
+            |  test cl, 0x0f
+            |  jz >1
+            |  cmp cl, LUA_VFALSE
+            |  cmovne eax, edx
+            |1:
+            |  mov byte [BASE + TAG(a)], al
+        }
+        settype(R, st, a, ANY);
+        break;
+    }
+    case OP_JMP: {
+        int to = pc + 1 + GETARG_sJ(i);
+        next = -1;
+        if (to == R->first) {
+            back(R, st);
+        } else {
+            int l = edge(R, st, to);
+            if (R->emit) {
+                |  jmp =>l
+            }
+        }
+        break;
+    }
+    case OP_EQ:
+        y.reg = GETARG_B(i);
+        {
+            int ta = expect(R, st, a), tb = expect(R, st, y.reg);
+            if ((ta != INT && ta != FLT) || (tb != INT && tb != FLT)) {
+                R->failed = 1;
+                break;
+            }
+        }
+        equal(R, st, a, &y);
+        next = -1;
+        break;
+    case OP_EQK:
+        y.reg = -1;
+        y.k = k + GETARG_B(i);
+        equal(R, st, a, &y);
+        next = -1;
+        break;
+    case OP_EQI:
+        y.reg = -1;
+        setivalue(&imm, GETARG_sB(i));
+        y.k = &imm;
+        equal(R, st, a, &y);
+        next = -1;
+        break;
+    case OP_LT: case OP_LE:
+        x.reg = a;
+        y.reg = GETARG_B(i);
+        compare(R, st, o == OP_LT ? C_LT : C_LE, &x, &y);
+        next = -1;
+        break;
+    case OP_LTI: case OP_LEI: case OP_GTI: case OP_GEI:
+        x.reg = a;
+        y.reg = -1;
+        setivalue(&imm, GETARG_sB(i));
+        y.k = &imm;
+        compare(R, st, (int)(o - OP_LTI), &x, &y);
+        next = -1;
+        break;
+    case OP_TEST:
+        test(R, st, a, -1);
+        next = -1;
+        break;
+    case OP_TESTSET:
+        test(R, st, GETARG_B(i), a);
+        next = -1;
+        break;
+    case OP_FORLOOP:
+        forloop(R, st, i);
+        next = -1;
+        break;
+    default:
+        R->failed = 1;
+        break;
+    }
+    if (next >= 0 && !R->failed) {
+        fallthrough(R, st, next);
+    }
+}
+
+/* ------------------------------------------------------------------ */
+
+/*
+ * Registers that outlive one pass of the loop. Locals declared inside it
+ * and temporaries do not, so they need no check on entry and no writing
+ * back at the end of a pass. Without debug information, assume all do.
+ */
+static int countlive(const Loop *R) {
+    const Proto *p = R->p;
+    int n = 0, i;
+
+    if (GET_OPCODE(R->code[R->last]) == OP_FORLOOP) {
+        return GETARG_A(R->code[R->last]) + 3;
+    }
+    if (p->sizelocvars == 0) {
+        return R->nslots;
+    }
+    for (i = 0; i < p->sizelocvars; i++) {
+        if (p->locvars[i].startpc <= R->first &&
+            R->first < p->locvars[i].endpc) {
+            n++;
+        }
+    }
+    return n;
+}
+
+/* Which registers the loop's instructions name. */
+static void findused(const Loop *R, uint8_t *used) {
+    int pc;
+
+    for (pc = R->first; pc <= R->last; pc++) {
+        Instruction i = R->code[pc];
+        OpCode o = GET_OPCODE(i);
+
+        if (o == OP_JMP || o == OP_EXTRAARG ||
+            (o >= OP_MMBIN && o <= OP_MMBINK)) {
+            continue;
+        }
+        if (o != OP_SETTABUP) {
+            used[GETARG_A(i)] = 1;
+        }
+        switch (o) {
+        case OP_MOVE: case OP_GETFIELD: case OP_GETI: case OP_ADDI:
+        case OP_SHLI: case OP_SHRI: case OP_UNM: case OP_BNOT: case OP_NOT:
+        case OP_EQ: case OP_LT: case OP_LE: case OP_TESTSET:
+            used[GETARG_B(i)] = 1;
+            break;
+        case OP_GETTABLE:
+            used[GETARG_B(i)] = used[GETARG_C(i)] = 1;
+            break;
+        case OP_SETTABLE:
+            used[GETARG_B(i)] = 1;
+            /* FALLTHROUGH */
+        case OP_SETTABUP: case OP_SETI: case OP_SETFIELD:
+            if (!TESTARG_k(i)) {
+                used[GETARG_C(i)] = 1;
+            }
+            break;
+        case OP_FORLOOP:
+            used[GETARG_A(i) + 2] = 1;   /* the step stays in its slot */
+            break;
+        default:
+            if (o >= OP_ADDK && o <= OP_BXORK) {
+                used[GETARG_B(i)] = 1;
+            } else if (o >= OP_ADD && o <= OP_SHR) {
+                used[GETARG_B(i)] = used[GETARG_C(i)] = 1;
+            }
+            break;
+        }
+    }
+}
+
+/* Find the types before every instruction. Returns 0 if it cannot. */
+static int findtypes(Loop *R, const State *start) {
+    int n = R->last - R->first + 1;
+
+    memset(R->reached, 0, (size_t)n);
+    memset(R->usegpr, 0, sizeof R->usegpr);
+    memset(R->usexmm, 0, sizeof R->usexmm);
+    merge(R, start, R->first);
+    do {
+        R->changed = 0;
+        for (R->pc = R->first; R->pc <= R->last && !R->failed; R->pc++) {
+            if (R->reached[AT(R->pc)]) {
+                State st = R->in[AT(R->pc)];
+                op(R, &st);
+            }
+        }
+    } while (R->changed && !R->failed);
+    return !R->failed;
+}
+
+/* Give out CPU registers, most used first. Returns 0 if some Lua register
+ * had to go without, so that types must be found again. */
+static int assign(Loop *R) {
+    int enough = 1;
+    size_t n;
+
+    memset(R->gpr, NONE, sizeof R->gpr);
+    memset(R->fpr, NONE, sizeof R->fpr);
+    for (n = 0;; n++) {
+        int r, best = -1;
+        for (r = 0; r < R->nslots; r++) {
+            if (R->usegpr[r] > 0 && R->gpr[r] == NONE && !R->nogpr[r] &&
+                (best < 0 || R->usegpr[r] > R->usegpr[best])) {
+                best = r;
+            }
+        }
+        if (best < 0) {
+            break;
+        }
+        if (n < sizeof gprs) {
+            R->gpr[best] = gprs[n];
+        } else {
+            R->nogpr[best] = 1;
+            enough = 0;
+        }
+    }
+    for (n = 0;; n++) {
+        int r, best = -1;
+        for (r = 0; r < R->nslots; r++) {
+            if (R->usexmm[r] > 0 && R->fpr[r] == NONE && !R->noxmm[r] &&
+                (best < 0 || R->usexmm[r] > R->usexmm[best])) {
+                best = r;
+            }
+        }
+        if (best < 0) {
+            break;
+        }
+        if (n < NXMM) {
+            R->fpr[best] = (uint8_t)(FIRSTXMM + n);
+        } else {
+            R->noxmm[best] = 1;
+            enough = 0;
+        }
+    }
+    return enough;
+}
+
+static void emitloop(Loop *R, const State *start, TmjLoop *loop) {
+    const State *head = &R->in[0];
+    int n = R->last - R->first + 1;
+    Instruction end = R->code[R->last];
+    int s, r;
+
+    |.code
+    |->enter:
+    if (GET_OPCODE(end) == OP_FORLOOP) {
+        int step = GETARG_A(end) + 1;
+        |  cmp byte [BASE + TAG(step)], T_INT
+        |  jne ->mismatch
+    }
+    for (r = 0; r < R->nslots; r++) {
+        if (start->type[r] != ANY && head->type[r] != ANY) {
+            |  cmp byte [BASE + TAG(r)], tagoftype(head->type[r])
+            |  jne ->mismatch
+        }
+    }
+    for (r = 0; r < R->nslots; r++) {
+        if (start->type[r] != ANY && head->type[r] != ANY) {
+            if (head->type[r] == FLT) {
+                |  movsd xmm(R->fpr[r]), qword [BASE + SLOT(r)]
+            } else {
+                |  mov Rq(R->gpr[r]), [BASE + SLOT(r)]
+            }
+        }
+    }
+    |.align 16
+    for (R->pc = R->first; R->pc <= R->last; R->pc++) {
+        |=>AT(R->pc):
+        if (R->reached[AT(R->pc)]) {
+            State st = R->in[AT(R->pc)];
+            op(R, &st);
+        }
+    }
+    |  int3
+    |.cold
+    for (s = 0; s < R->nstubs; s++) {
+        int target = R->stubs[s].target;
+        |=>STUB(s):
+        if (target < 0) {
+            target = -1 - target;
+            for (r = 0; r < R->nslots; r++) {
+                flush(R, &R->stubs[s].st, r);
+            }
+            general(R, target);
+        } else {
+            flushfor(R, &R->stubs[s].st, target);
+            if (inside(R, target)) {
+                |  jmp =>AT(target)
+            } else {
+                general(R, target);
+            }
+        }
+    }
+    for (R->pc = R->first; R->pc <= R->last; R->pc++) {
+        if (R->needexit[AT(R->pc)]) {
+            |=>EXIT(R->pc):
+            for (r = 0; r < R->nslots; r++) {
+                flush(R, &R->in[AT(R->pc)], r);
+            }
+            |  mov64 rcx, (uintptr_t)(R->tier1->mc + R->addr[R->pc])
+            |  jmp ->early
+        }
+    }
+    |->mismatch:
+    |  mov64 rcx, (uintptr_t)(R->tier1->mc + R->addr[R->first])
+    |->early:             // rcx = where to go on
+    |  mov64 rax, (uintptr_t)loop
+    |  sub dword [rax + offsetof(TmjLoop, budget)], 1
+    |  jz >1
+    |  jmp rcx
+    |1:
+    |  mov [rsp], rcx
+    |  mov rdi, rax
+    |  mov64 rax, (uintptr_t)tmj_h_droploop
+    |  call rax
+    |  mov rcx, [rsp]
+    |  jmp rcx
+    (void)n;
+}
+
+int tmj_compileloop(lua_State *L_, TmjState *J, Proto *p, int pc,
+                    TmjLoop *loop) {
+    Loop *R;
+    State start;
+    uint8_t used[MAXSLOTS] = {0};
+    void *globals[TMJ_LG__MAX];
+    TmjArena *arena;
+    uint8_t *mc;
+    size_t size;
+    int first = tmj_loopstart(p->code, pc);
+    int n = pc - first + 1;
+    int r, i, rc = -1;
+
+    if (n > MAXLOOP || GET_OPCODE(p->code[pc]) == OP_TFORLOOP) {
+        return -1;
+    }
+    for (i = first; i < pc; i++) {
+        if (tmj_loopstart(p->code, i) >= 0) {
+            return -1;   /* another loop inside */
+        }
+    }
+    R = calloc(1, sizeof *R);
+    if (R == NULL) {
+        return -1;
+    }
+    R->p = p;
+    R->code = p->code;
+    R->tier1 = p->jit;
+    R->addr = tmj_addr(p->jit, p->sizecode);
+    R->k = p->k;
+    R->now = L_->ci->func.p + 1;
+    R->cl = clLvalue(s2v(L_->ci->func.p));
+    R->first = first;
+    R->last = pc;
+    R->nslots = p->maxstacksize;
+    R->nlive = countlive(R);
+    R->maxstubs = 2 * n + 2;
+    R->in = malloc((size_t)n * sizeof *R->in);
+    R->reached = malloc((size_t)n);
+    R->predict = malloc((size_t)n);
+    R->stubs = malloc((size_t)R->maxstubs * sizeof *R->stubs);
+    if (R->in == NULL || R->reached == NULL || R->predict == NULL ||
+        R->stubs == NULL) {
+        goto done;
+    }
+    memset(R->predict, NONE, (size_t)n);
+
+    memset(&start, 0, sizeof start);
+    findused(R, used);
+    do {
+        for (r = 0; r < R->nslots; r++) {
+            int t = r < R->nlive && used[r]
+                        ? typeoftag(rawtt(s2v(R->now + r))) : ANY;
+            if (t == FLT ? R->noxmm[r] : R->nogpr[r]) {
+                t = ANY;
+            }
+            start.type[r] = (uint8_t)t;
+        }
+        if (!findtypes(R, &start)) {
+            goto done;
+        }
+        /* A register read nowhere still needs a place to be. */
+        for (r = 0; r < R->nslots; r++) {
+            for (i = 0; i < n; i++) {
+                if (R->reached[i]) {
+                    int t = R->in[i].type[r];
+                    if (t == FLT) {
+                        R->usexmm[r] += R->usexmm[r] == 0;
+                    } else if (t != ANY) {
+                        R->usegpr[r] += R->usegpr[r] == 0;
+                    }
+                }
+            }
+        }
+    } while (!assign(R));
+
+    R->emit = 1;
+    dasm_init(Dst, DASM_MAXSECTION);
+    dasm_setupglobal(Dst, globals, TMJ_LG__MAX);
+    dasm_setup(Dst, tmj_loop_actions);
+    dasm_growpc(Dst, (unsigned)(2 * n + R->maxstubs));
+    emitloop(R, &start, loop);
+    if (!R->failed && dasm_link(Dst, &size) == DASM_S_OK &&
+        (mc = tmj_malloc(J, size, &arena)) != NULL) {
+        if (dasm_encode(Dst, mc) == DASM_S_OK) {
+            rc = 0;
+        }
+        if (tmj_mcommit(arena) != 0) {
+            abort();   /* other functions' code is in there too */
+        }
+        if (rc == 0) {
+            loop->arena[loop->tries] = arena;
+            loop->code = globals[TMJ_LG_enter];
+        } else {
+            tmj_mfree(arena);
+        }
+    }
+    dasm_free(Dst);
+done:
+    free(R->in);
+    free(R->reached);
+    free(R->predict);
+    free(R->stubs);
+    free(R);
+    return rc;
+}
+
+#endif
