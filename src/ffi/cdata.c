@@ -163,6 +163,11 @@ static void *tmf_addrvalue(CData *cd) {
     return cd->addr;
 }
 
+void *tmf_cdataaddr(lua_State *L, int idx) {
+    CData *cd = tmf_asdata(L, idx);
+    return cd != NULL ? tmf_addrvalue(cd) : NULL;
+}
+
 /* Pushes a pointer value, or nil when it is NULL. */
 static void tmf_pushptr(lua_State *L, const CType *t, void *p) {
     CData *cd;
@@ -864,6 +869,28 @@ static int tmf_len(lua_State *L) {
     return luaL_error(L, "attempt to get length of '%s'", tn);
 }
 
+/* Calling a function pointer cdata. Its type is a function type, or
+ * a pointer to one, as ffi.cast to a function pointer type makes. */
+static int tmf_callmeta(lua_State *L) {
+    CData *cd = tmf_asdata(L, 1);
+    const CType *ft = cd != NULL ? cd->type : NULL;
+    if (ft != NULL && ft->kind == CT_PTR && ft->elem != NULL &&
+        ft->elem->kind == CT_FUNC) {
+        ft = ft->elem;
+    }
+    if (ft == NULL || ft->kind != CT_FUNC) {
+        char tn[160];
+        if (cd != NULL) {
+            tmf_typenamez(tn, sizeof tn, cd->type);
+        }
+        else {
+            snprintf(tn, sizeof tn, "%s", lua_typename(L, lua_type(L, 1)));
+        }
+        return luaL_error(L, "attempt to call '%s'", tn);
+    }
+    return tmf_callfun(L, ft, tmf_addrvalue(cd), 2);
+}
+
 void tmf_initcdata(lua_State *L) {
     if (luaL_newmetatable(L, "tmf.cdata")) {
         lua_pushcfunction(L, tmf_index);
@@ -884,6 +911,8 @@ void tmf_initcdata(lua_State *L) {
         lua_setfield(L, -2, "__tostring");
         lua_pushcfunction(L, tmf_len);
         lua_setfield(L, -2, "__len");
+        lua_pushcfunction(L, tmf_callmeta);
+        lua_setfield(L, -2, "__call");
     }
     lua_pop(L, 1);
 }

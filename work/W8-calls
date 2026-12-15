@@ -1,0 +1,73 @@
+W8 CALLS
+
+Date: 2026-12-15
+AI harness: Muse Code 1.4.28
+AI model: muse-ember-1.1
+Commits: the one with this file
+
+DONE
+
+  - Step 4 of plans/P04-ffi.md: calling C (0.3.5). src/ffi/ffi.c
+    holds libraries: a userdata with the dlopen handle (never
+    closed) and a cache table in user value 1. ffi.C uses
+    RTLD_DEFAULT. Indexing a library gives constants and enum
+    values as integers, extern variables read and written in
+    place, and declared functions as cached Lua C closures whose
+    upvalues are the library, the function type and its address.
+    An undeclared name and a missing symbol raise different
+    errors. ffi.load tries lib<name>.so for a plain name, as
+    luajit does for "z" and "libz" alike; a name with a slash is
+    used as it is, and the global argument selects RTLD_GLOBAL.
+  - One call routine, tmf_callfun in src/ffi/ffi.c, serves the
+    closures and, through __call in src/ffi/cdata.c, function
+    pointer cdata. It checks the argument count, converts every
+    argument with tmf_store into an 8-byte slot before the call
+    (sign- or zero-extending narrow integers, floats in the low
+    4 bytes), places slots by the rules in x64.h into registers
+    and a fixed array of 64 stack words, converts variadic extras
+    by Lua type, sets errno from the saved value around tmf_call
+    with nothing in between, and converts the result with
+    tmf_push, reading narrow results from their own bytes only.
+    Structs and unions by value, as arguments or results, raise
+    an error, as decision 6 says.
+  - tests/ffi/testlib.c is built by the Makefile into the build
+    directory and passed as TMF_TESTLIB, through
+    tests/ffi/run.sh to tam-moon and luajit alike, in the test
+    and sanitize runs. tests/ffi/calls.lua and libc.lua are
+    shared with luajit and match it in all three JIT modes:
+    integer limits, floats, 1, 6, 7 and 12 integers, 8, 9 and 12
+    doubles, 20 mixed arguments, a struct pointer, a variadic
+    double sum, errno, a NULL return, extern variables, a
+    returned function pointer, __asm__ aliases, constants, and
+    getpid, strlen, snprintf, open, read, write, close, pipe,
+    poll, clock_gettime, stat and a failing open. calls-lua55.lua
+    is tam-moon only: integers passed to variadic functions,
+    NULL as nil, 64-bit results at the extremes, struct-by-value
+    errors, the 64 stack word limit, and a global load.
+  - One million literal ffi.C.getpid() calls took about 0.53s
+    here against about 0.24s for luajit -joff, within the
+    plan's three times bound; with the closure cached in a local
+    it was about 0.24s against 0.20s.
+
+FAILED
+
+  - make sanitize inside the agent sandbox: LeakSanitizer
+    cannot work under its ptrace rules, as in W5, W6 and W7. It
+    passes outside the sandbox. The test library is built
+    without sanitizer flags in every mode and loaded plainly;
+    nothing is preloaded and no sanitizer option is changed.
+  - The sieve benchmark reads about 25% slower than the table
+    in work/WHATNOW on both runs. Plain lua reads slower by the
+    same proportion (0.185s against 0.157s in the table), so it
+    is machine state, as in W6 and W7. No hot path changed in
+    this step; every other benchmark matches the table.
+
+HANDOFF
+
+  - Claude reviews steps 1 to 4 before step 5, as the plan
+    says. Step 5 is callbacks and finalizers (0.3.6) in
+    src/ffi/callback.c, which still raises "callbacks are not
+    supported yet". Passing an ffi.C function closure where a
+    function pointer is expected reaches that error until then,
+    by decision 5. tmf_callfun is the one call path callbacks
+    must record the running state around, per step 5.

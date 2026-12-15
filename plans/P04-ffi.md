@@ -1,7 +1,7 @@
 # P04: FFI (PH04)
 
-- **Status:** in progress; steps 1 and 2 are done; the call and
-  callback code exists (0.3.1)
+- **Status:** in progress; steps 1 to 4 are done; the low-level call
+  and callback entry code exists (0.3.1)
 - **Goal:** let scripts written for LuaJIT's `ffi` run on tam-moon with
   few edits.
 
@@ -334,7 +334,7 @@ Done when the shared tests match `luajit` and sanitizers are clean.
 
 ## Step 4: calling C (version 0.3.5)
 
-Status: not started.
+Status: done (0.3.5).
 
 Read `src/ffi/x64.h` and `tests/ffi/x64.c`. The second shows how to fill a
 `TmfCall`.

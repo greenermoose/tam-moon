@@ -13,6 +13,9 @@ case $bin in
 esac
 luajit=${LUAJIT:-luajit}
 dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+# The test library the calls tests load, for tam-moon and luajit alike.
+TMF_TESTLIB=${TMF_TESTLIB:-$dir/../../build/ffi/testlib.so}
+export TMF_TESTLIB
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT INT TERM
 

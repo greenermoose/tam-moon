@@ -72,6 +72,13 @@ $(B)/ffi/x64test: tests/ffi/x64.c src/ffi/x64.c src/ffi/x64.h Makefile
 	@mkdir -p $(@D)
 	$(CC) $(JIT_CFLAGS) -Isrc -o $@ tests/ffi/x64.c src/ffi/x64.c
 
+# The shared library the FFI tests load through TMF_TESTLIB. It is
+# built without sanitizer flags in every mode, so the sanitizer run
+# loads the same plain library into the instrumented binary.
+$(B)/ffi/testlib.so: tests/ffi/testlib.c Makefile
+	@mkdir -p $(@D)
+	$(CC) $(JIT_CFLAGS) -fPIC -shared -o $@ tests/ffi/testlib.c
+
 $(B)/jit/%.o: src/jit/%.c Makefile VERSION
 	@mkdir -p $(@D)
 	$(CC) $(JIT_CFLAGS) $(CPPFLAGS) -MMD -MP -c -o $@ $<
@@ -115,7 +122,8 @@ _test:
 	@$(RUN_STAGE) "Official tests, JIT on" sh tests/official.sh $(B)/tam-moon on
 	@$(RUN_STAGE) "Official tests, JIT always" sh tests/official.sh $(B)/tam-moon always
 	+@$(RUN_STAGE) "C calls and callbacks" sh -c '$(MAKE) --no-print-directory $(B)/ffi/x64test && $(B)/ffi/x64test'
-	@$(RUN_STAGE) "FFI" sh tests/ffi/run.sh $(B)/tam-moon
+	@$(RUN_STAGE) "FFI test library" $(MAKE) --no-print-directory $(B)/ffi/testlib.so
+	@$(RUN_STAGE) "FFI" env TMF_TESTLIB=$(CURDIR)/$(B)/ffi/testlib.so sh tests/ffi/run.sh $(B)/tam-moon
 	@$(RUN_STAGE) "Compare JIT modes" env SKIP=$(SLOW) sh tests/compare.sh $(B)/tam-moon tests/programs tests/luna
 
 # ltests.h turns on Lua's assertions and internal test library, and moves
@@ -137,7 +145,8 @@ _sanitize:
 	@$(RUN_STAGE) "Sanitizers, JIT always" sh tests/official.sh build/san/tam-moon always
 	+@$(RUN_STAGE) "Sanitizers, C calls and callbacks" sh -c '$(MAKE) --no-print-directory B=build/san OPT="$(CHECK_OPT)" EXTRA="$(SAN)" build/san/ffi/x64test && build/san/ffi/x64test'
 	@$(RUN_STAGE) "Sanitizers, compare JIT modes" env ASAN_OPTIONS=allocator_may_return_null=1:log_path=$(CURDIR)/build/san/asan SKIP=$(SLOW) sh tests/compare.sh build/san/tam-moon tests/programs tests/luna
-	@$(RUN_STAGE) "FFI with sanitizers" sh tests/ffi/run.sh build/san/tam-moon
+	@$(RUN_STAGE) "FFI test library" $(MAKE) --no-print-directory build/ffi/testlib.so
+	@$(RUN_STAGE) "FFI with sanitizers" env TMF_TESTLIB=$(CURDIR)/build/ffi/testlib.so sh tests/ffi/run.sh build/san/tam-moon
 
 bench:
 	+@$(RUN_SESSION) "tam-moon: bench" $(MAKE) --no-print-directory _bench

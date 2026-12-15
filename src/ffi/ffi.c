@@ -1,15 +1,378 @@
 /*
-** The ffi table. Declarations and questions about types come from
-** the parser; values come from cdata.c. Calls arrive in step 4.
+** The ffi table: type questions, libraries and calls. Declarations
+** come from the parser; values come from cdata.c. A library is a
+** userdata holding a dlopen handle (never closed: code pointers may
+** remain in use) and, in user value 1, a table caching the function
+** closures it has handed out.
+**
+** A declared function is an ordinary Lua C closure whose upvalues are
+** the library, the function's type and its address. Calling it, and
+** calling a function pointer cdata through __call in cdata.c, both
+** reach tmf_callfun below, which sorts the arguments into a TmfCall
+** by the rules in x64.h and converts the result with tmf_push. Every
+** argument is converted, with tmf_store, before the call, and no
+** argument conversion owns malloc memory, so an error raised while
+** converting cannot leak. Strings stay on the Lua stack for the whole
+** call, and tmf_store only ever takes a string pointer from a value
+** that already is a string, so nothing is converted in place.
 */
 
+#include <dlfcn.h>
+#include <errno.h>
 #include <stdint.h>
 #include <string.h>
 
 #include "ffi/ctype.h"
+#include "ffi/x64.h"
 #include "lauxlib.h"
 #include "lua.h"
 #include "lualib.h"
+
+typedef struct TmfLib {
+    void *handle;            /* dlopen handle, or NULL for RTLD_DEFAULT */
+} TmfLib;
+
+/* ------------------------------------------------------------------ */
+/* Making a call. */
+
+int tmf_callfun(lua_State *L, const CType *ft, void *fn, int first) {
+    TmfCall c;
+    uint64_t stack[64];
+    TmfState *st;
+    const CType *rt;
+    int narg = lua_gettop(L) - first + 1;
+    int nf = ft->nfields;
+    int ngpr = 0;
+    int nfpr = 0;
+    int nstack = 0;
+    int i;
+    if (narg < 0) {
+        narg = 0;
+    }
+    if (ft->isvararg) {
+        if (narg < nf) {
+            return luaL_error(L,
+                              "wrong number of arguments for function call");
+        }
+    }
+    else if (narg != nf) {
+        return luaL_error(L, "wrong number of arguments for function call");
+    }
+    rt = ft->elem;
+    if (rt != NULL && (rt->kind == CT_STRUCT || rt->kind == CT_UNION ||
+                       rt->kind == CT_ARRAY)) {
+        char tn[160];
+        tmf_typename(tn, sizeof tn, rt);
+        return luaL_error(L, "returning '%s' by value is not supported",
+                          tn);
+    }
+    memset(&c, 0, sizeof c);
+    memset(stack, 0, sizeof stack);
+    for (i = 0; i < nf; i++) {
+        const CType *pt = ft->fields[i].type;
+        uint64_t slot = 0;
+        if (pt->kind == CT_STRUCT || pt->kind == CT_UNION) {
+            char tn[160];
+            tmf_typename(tn, sizeof tn, pt);
+            return luaL_error(L, "passing '%s' by value is not supported",
+                              tn);
+        }
+        tmf_store(L, pt, &slot, first + i, 0);
+        if ((pt->kind == CT_INT || pt->kind == CT_ENUM) && pt->size < 8 &&
+            pt->kind == CT_INT && !pt->isunsigned) {
+            if (pt->size == 1) {
+                slot = (uint64_t)(int64_t)(int8_t)slot;
+            }
+            else if (pt->size == 2) {
+                slot = (uint64_t)(int64_t)(int16_t)slot;
+            }
+            else if (pt->size == 4) {
+                slot = (uint64_t)(int64_t)(int32_t)slot;
+            }
+        }
+        if (pt->kind == CT_FLOAT) {
+            if (nfpr < 8) {
+                c.fpr[nfpr++] = slot;
+            }
+            else {
+                if (nstack >= 64) {
+                    return luaL_error(L, "too many arguments for function "
+                                         "call");
+                }
+                stack[nstack++] = slot;
+            }
+        }
+        else if (ngpr < 6) {
+            c.gpr[ngpr++] = slot;
+        }
+        else {
+            if (nstack >= 64) {
+                return luaL_error(L, "too many arguments for function "
+                                     "call");
+            }
+            stack[nstack++] = slot;
+        }
+    }
+    for (i = nf; i < narg; i++) {
+        int idx = first + i;
+        uint64_t slot = 0;
+        int isfloat = 0;
+        int ty = lua_type(L, idx);
+        if (ty == LUA_TNIL) {
+            slot = 0;
+        }
+        else if (ty == LUA_TBOOLEAN) {
+            slot = lua_toboolean(L, idx) ? 1 : 0;
+        }
+        else if (lua_isinteger(L, idx)) {
+            slot = (uint64_t)lua_tointeger(L, idx);
+        }
+        else if (ty == LUA_TNUMBER) {
+            double d = lua_tonumber(L, idx);
+            memcpy(&slot, &d, sizeof d);
+            isfloat = 1;
+        }
+        else if (ty == LUA_TSTRING) {
+            slot = (uint64_t)(uintptr_t)(const void *)lua_tostring(L, idx);
+        }
+        else if (ty == LUA_TLIGHTUSERDATA) {
+            slot = (uint64_t)(uintptr_t)lua_touserdata(L, idx);
+        }
+        else if (tmf_cdtypeof(L, idx) != NULL) {
+            slot = (uint64_t)(uintptr_t)tmf_cdataaddr(L, idx);
+        }
+        else {
+            return luaL_error(L, "cannot convert '%s' to a variadic "
+                                 "argument", lua_typename(L, ty));
+        }
+        if (isfloat) {
+            if (nfpr < 8) {
+                c.fpr[nfpr++] = slot;
+            }
+            else {
+                if (nstack >= 64) {
+                    return luaL_error(L, "too many arguments for function "
+                                         "call");
+                }
+                stack[nstack++] = slot;
+            }
+        }
+        else if (ngpr < 6) {
+            c.gpr[ngpr++] = slot;
+        }
+        else {
+            if (nstack >= 64) {
+                return luaL_error(L, "too many arguments for function "
+                                     "call");
+            }
+            stack[nstack++] = slot;
+        }
+    }
+    c.stack = stack;
+    c.nstack = (uint32_t)nstack;
+    c.nfpr = (uint32_t)nfpr;
+    c.fn = fn;
+    st = tmf_state(L);
+    errno = st->err;
+    tmf_call(&c);
+    st->err = errno;
+    if (rt != NULL && rt->kind == CT_FLOAT) {
+        tmf_push(L, rt, &c.xmm0, 0);
+    }
+    else {
+        tmf_push(L, rt, &c.rax, 0);
+    }
+    return 1;
+}
+
+/* A declared function from a library: upvalues are the library, the
+ * function type as light userdata and its address as light userdata. */
+static int tmf_ccall(lua_State *L) {
+    const CType *ft = lua_touserdata(L, lua_upvalueindex(2));
+    void *fn = lua_touserdata(L, lua_upvalueindex(3));
+    return tmf_callfun(L, ft, fn, 1);
+}
+
+/* ------------------------------------------------------------------ */
+/* Libraries. */
+
+static void *tmf_dlsym(lua_State *L, void *handle, const char *sym) {
+    void * volatile p;
+    const char *err;
+    (void)dlerror();
+    p = dlsym(handle, sym);
+    if (p == NULL) {
+        err = dlerror();
+        luaL_error(L, "%s", err != NULL ? err : "missing symbol");
+    }
+    return p;
+}
+
+/* The declared entry named `name` in registry table `regkey`, on the
+ * stack, or nil when `name` was never declared. */
+static int tmf_decl(lua_State *L, const char *regkey, const char *name) {
+    int tidx = tmf_table(L, regkey);
+    lua_getfield(L, tidx, name);
+    return lua_gettop(L);
+}
+
+static const CType *tmf_decltype(lua_State *L, int entry) {
+    lua_getfield(L, entry, "type");
+    return lua_touserdata(L, -1);
+}
+
+/* Leaves the value on top in slot 2 as the only result. */
+static int tmf_libresult(lua_State *L) {
+    lua_replace(L, 2);
+    lua_settop(L, 2);
+    return 1;
+}
+
+static int tmf_libindex(lua_State *L) {
+    TmfLib *lib = lua_touserdata(L, 1);
+    const char *name = luaL_checkstring(L, 2);
+    int entry;
+    /* Constants and enum values stand for their integer value. */
+    entry = tmf_decl(L, "tmf.consts", name);
+    if (!lua_isnil(L, entry)) {
+        lua_pushvalue(L, entry);
+        return tmf_libresult(L);
+    }
+    entry = tmf_decl(L, "tmf.vars", name);
+    if (!lua_isnil(L, entry)) {
+        const CType *t = tmf_decltype(L, entry);
+        const char *sym;
+        void *addr;
+        lua_pop(L, 1);
+        lua_getfield(L, entry, "sym");
+        sym = lua_tostring(L, -1);
+        addr = tmf_dlsym(L, lib->handle, sym);
+        lua_pop(L, 2);
+        tmf_push(L, t, addr, 1);
+        return tmf_libresult(L);
+    }
+    entry = tmf_decl(L, "tmf.funcs", name);
+    if (!lua_isnil(L, entry)) {
+        const CType *t = tmf_decltype(L, entry);
+        const char *sym;
+        void *addr;
+        int cache;
+        lua_pop(L, 1);
+        lua_getfield(L, entry, "sym");
+        sym = lua_tostring(L, -1);
+        addr = tmf_dlsym(L, lib->handle, sym);
+        lua_pop(L, 2);
+        lua_getiuservalue(L, 1, 1);
+        cache = lua_gettop(L);
+        lua_getfield(L, cache, name);
+        if (!lua_isnil(L, -1)) {
+            return tmf_libresult(L);
+        }
+        lua_pop(L, 1);
+        lua_pushvalue(L, 1);
+        lua_pushlightuserdata(L, (void *)t);
+        lua_pushlightuserdata(L, addr);
+        lua_pushcclosure(L, tmf_ccall, 3);
+        lua_pushvalue(L, -1);
+        lua_setfield(L, cache, name);
+        return tmf_libresult(L);
+    }
+    return luaL_error(L, "missing declaration for symbol '%s'", name);
+}
+
+static int tmf_libnewindex(lua_State *L) {
+    TmfLib *lib = lua_touserdata(L, 1);
+    const char *name = luaL_checkstring(L, 2);
+    int entry = tmf_decl(L, "tmf.vars", name);
+    if (lua_isnil(L, entry)) {
+        int centry = tmf_decl(L, "tmf.consts", name);
+        if (!lua_isnil(L, centry)) {
+            return luaL_error(L, "attempt to write to constant location");
+        }
+        return luaL_error(L, "missing declaration for symbol '%s'", name);
+    }
+    {
+        const CType *t = tmf_decltype(L, entry);
+        const char *sym;
+        void *addr;
+        lua_pop(L, 1);
+        if (t->isconst) {
+            return luaL_error(L, "attempt to write to constant location");
+        }
+        lua_getfield(L, entry, "sym");
+        sym = lua_tostring(L, -1);
+        addr = tmf_dlsym(L, lib->handle, sym);
+        lua_pop(L, 2);
+        tmf_store(L, t, addr, 3, 0);
+    }
+    return 0;
+}
+
+static void tmf_newlib(lua_State *L, void *handle) {
+    TmfLib *lib = lua_newuserdatauv(L, sizeof(TmfLib), 1);
+    lib->handle = handle;
+    luaL_getmetatable(L, "tmf.lib");
+    lua_setmetatable(L, -2);
+    lua_newtable(L);
+    lua_setiuservalue(L, -2, 1);
+}
+
+static void tmf_initlib(lua_State *L) {
+    if (luaL_newmetatable(L, "tmf.lib")) {
+        lua_pushcfunction(L, tmf_libindex);
+        lua_setfield(L, -2, "__index");
+        lua_pushcfunction(L, tmf_libnewindex);
+        lua_setfield(L, -2, "__newindex");
+    }
+    lua_pop(L, 1);
+}
+
+/* A plain name gets a "lib" prefix and a ".so" suffix, as in LuaJIT:
+ * "z" and "libz" both try libz.so, and "z.so.1" tries libz.so.1. A
+ * name with a slash is used as it is. */
+static int tmf_load(lua_State *L) {
+    const char *name = luaL_checkstring(L, 1);
+    int global = lua_toboolean(L, 2);
+    char buf[4096];
+    void *handle;
+    const char *err;
+    if (strchr(name, '/') != NULL) {
+        if (strlen(name) >= sizeof buf) {
+            return luaL_argerror(L, 1, "library name too long");
+        }
+        strcpy(buf, name);
+    }
+    else {
+        size_t at = 0;
+        if (strncmp(name, "lib", 3) != 0) {
+            if (sizeof buf < 4) {
+                return luaL_argerror(L, 1, "library name too long");
+            }
+            memcpy(buf, "lib", 3);
+            at = 3;
+        }
+        if (strlen(name) + at + 4 > sizeof buf) {
+            return luaL_argerror(L, 1, "library name too long");
+        }
+        strcpy(buf + at, name);
+        at += strlen(name);
+        if (strstr(name, ".so") == NULL) {
+            strcpy(buf + at, ".so");
+        }
+    }
+    (void)dlerror();
+    handle = dlopen(buf, RTLD_NOW | (global ? RTLD_GLOBAL : RTLD_LOCAL));
+    if (handle == NULL) {
+        err = dlerror();
+        lua_pushstring(L, err != NULL ? err : "cannot load library");
+        return lua_error(L);
+    }
+    tmf_newlib(L, handle);
+    return 1;
+}
+
+/* ------------------------------------------------------------------ */
+/* The ffi table. */
 
 static int tmf_sizeof(lua_State *L) {
     const CType *t = tmf_cdtypeof(L, 1);
@@ -83,6 +446,7 @@ static const luaL_Reg tmf_lib[] = {
     {"copy", tmf_ffi_copy},
     {"fill", tmf_ffi_fill},
     {"errno", tmf_ffi_errno},
+    {"load", tmf_load},
     {"typeof", tmf_typeof},
     {"metatype", tmf_metatype},
     {"istype", tmf_istype},
@@ -90,6 +454,7 @@ static const luaL_Reg tmf_lib[] = {
 };
 
 int tmf_openffi(lua_State *L) {
+    int idx;
     lua_getfield(L, LUA_REGISTRYINDEX, "tmf.ffi");
     if (!lua_isnil(L, -1)) {
         return 1;
@@ -97,12 +462,18 @@ int tmf_openffi(lua_State *L) {
     lua_pop(L, 1);
     (void)tmf_state(L);
     tmf_initcdata(L);
+    tmf_initlib(L);
     luaL_newlib(L, tmf_lib);
+    idx = lua_gettop(L);
     lua_pushstring(L, "Linux");
-    lua_setfield(L, -2, "os");
+    lua_setfield(L, idx, "os");
     lua_pushstring(L, "x64");
-    lua_setfield(L, -2, "arch");
-    lua_pushvalue(L, -1);
+    lua_setfield(L, idx, "arch");
+    tmf_newlib(L, NULL);
+    lua_setfield(L, idx, "C");
+    lua_pushvalue(L, idx);
     lua_setfield(L, LUA_REGISTRYINDEX, "tmf.ffi");
     return 1;
 }
+
+

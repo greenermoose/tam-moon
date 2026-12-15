@@ -116,4 +116,13 @@ int tmf_ffi_errno(lua_State *L);
 /* Storing a Lua function into a function pointer (callback.c). */
 void tmf_storefunction(lua_State *L, const CType *t, void *addr, int idx);
 
+/*
+** Calling C (ffi.c). tmf_callfun calls the function of type ft at fn
+** with the Lua arguments from stack index first upwards, and pushes
+** the one result. tmf_cdataaddr is the address a cdata stands for:
+** the pointer it holds, or its own storage, or NULL for a non-cdata.
+*/
+int tmf_callfun(lua_State *L, const CType *ft, void *fn, int first);
+void *tmf_cdataaddr(lua_State *L, int idx);
+
 #endif
