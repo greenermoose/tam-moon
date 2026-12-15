@@ -22,6 +22,8 @@
 #include "llimits.h"
 #include "jit/tmj.h"
 
+extern int tmf_openbit(lua_State *L);  /* tam-moon */
+
 
 #if !defined(LUA_PROGNAME)
 #define LUA_PROGNAME		"lua"
@@ -778,6 +780,10 @@ static int pmain (lua_State *L) {
   luai_openlibs(L);  /* open standard libraries */
   luaL_requiref(L, "jit", tmj_openlib, 1);  /* tam-moon */
   lua_pop(L, 1);
+#ifndef TMJ_DISABLE  /* tam-moon: the host build has no src/ffi/ */
+  luaL_requiref(L, "bit", tmf_openbit, 0);  /* tam-moon */
+  lua_pop(L, 1);
+#endif
   if (jitmode < 0 && !(args & has_E)) {
     const char *mode = getenv("TAM_MOON_JIT");
     if (mode != NULL) setjitmode(mode);

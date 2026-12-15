@@ -1,0 +1,33 @@
+W5 BIT
+
+Date: 2026-12-15
+AI harness: Muse Code 1.4.28
+AI model: muse-ember-1.1
+Commits: the one with this file
+
+DONE
+
+  - Step 1 of plans/P04-ffi.md: the bit module (0.3.2).
+    require("bit") gives tobit, band, bor, bxor, bnot, lshift,
+    rshift, arshift, rol, ror, bswap and tohex, registered in
+    package.preload in src/lua/lua.c, not as a global.
+  - tests/ffi/bit.lua and tests/ffi/run.sh, plus an FFI stage in
+    make test and make sanitize. Output matches luajit in JIT
+    modes off, on and always.
+  - make test, make sanitize and make bench run; see the report
+    that came with the commit for the pasted lines.
+
+FAILED
+
+  - make sanitize inside the agent sandbox: LeakSanitizer cannot
+    work under its ptrace rules. It passes outside the sandbox.
+  - The strings benchmark reads over 5% slower than the table
+    below. Against the pre-step binary it is about 3%, and a few
+    startup allocations move it 5% either way on the base binary
+    too, so it looks like heap layout, not a hot path. No hot
+    path changed in this step.
+
+HANDOFF
+
+  - Step 2 of plans/P04-ffi.md is next: C types and the
+    declaration parser (0.3.3).

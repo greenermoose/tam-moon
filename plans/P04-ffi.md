@@ -109,7 +109,7 @@ where needed.
 
 ## Step 1: the `bit` module (version 0.3.2)
 
-Status: not started.
+Status: done (0.3.2).
 
 `require("bit")` gives `tobit`, `band`, `bor`, `bxor`, `bnot`, `lshift`,
 `rshift`, `arshift`, `rol`, `ror`, `bswap` and `tohex`, as in LuaJIT's
