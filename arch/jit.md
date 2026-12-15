@@ -28,6 +28,15 @@ can discard frames as they always have.
 Field access remembers where a key was found last time (`TmjCell`) and
 checks that place first.
 
+A call to a compiled Lua function is inline: it fills in the next
+`CallInfo` and jumps. Other calls go through `tmj_h_call`, which does
+`string.byte` and `math.floor` itself in their usual cases. It knows them
+by address, so a script that replaces them gets its own version.
+
+A method lookup first tries the object. It then proves that the key is
+absent there, by walking its hash chain, and looks in the table that
+`__index` names.
+
 ## Loop code
 
 General code checks tags on every operation. A hot loop gets a second

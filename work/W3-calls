@@ -1,0 +1,25 @@
+W3 CALLS
+
+Date: 2026-12-15
+AI harness: Claude Code 2.1.347
+AI model: claude-opus-5-5
+Commits: the one with this file
+
+DONE
+
+  - Inline calls between compiled functions, inline method lookup, and
+    shortcuts for string.byte and math.floor (0.3.0).
+  - tests/programs/calls.lua changes call targets and method tables after
+    the code is compiled.
+  - make test and make sanitize pass. The benchmarks' mean is 2.34x plain
+    Lua 5.5.
+
+FAILED
+
+  - The math.floor shortcut skipped the stack growth of a normal call,
+    which changed how much room an error handler had at the stack limit.
+    A luna program caught it. The shortcut now makes a normal call there.
+
+HANDOFF
+
+  - The ffi and bit modules come next (plans/P04-ffi.md).

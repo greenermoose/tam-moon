@@ -52,6 +52,7 @@ typedef struct TmjLoop {
 
 typedef struct TmjCode {
     uint8_t *mc;        /* machine code, executable and read-only */
+    const void *start;  /* where a call from compiled code begins */
     size_t size;
     struct TmjArena *arena;
     TmjCell *cells;     /* ncells of these, then nloops TmjLoops */

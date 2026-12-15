@@ -24,7 +24,7 @@ RUN_STAGE = $(if $(MAKE_TIMER),$(MAKE_TIMER) run,sh -c 'shift; exec "$$@"' _)
 
 # B is the output directory, so test builds do not disturb the real one.
 B ?= build
-OPT ?= -O2 -g
+OPT ?= -O3 -g
 EXTRA ?=
 
 # Look for modules where the distribution's lua looks.
@@ -32,7 +32,7 @@ LUA_PATHS = -DLUA_PATH_DEFAULT='"/usr/local/share/lua/5.5/?.lua;/usr/local/share
 	-DLUA_CPATH_DEFAULT='"/usr/local/lib/lua/5.5/?.so;/usr/lib/lua/5.5/?.so;/usr/local/lib/lua/5.5/loadall.so;/usr/lib/lua/5.5/loadall.so;./?.so"'
 CPPFLAGS += -DTAM_MOON_VERSION='"$(VERSION)"' -DLUA_USE_LINUX -Isrc/lua -Isrc
 # Lua keeps its upstream language standard and flags.
-LUA_CFLAGS = -std=c99 -Wall -Wextra $(OPT) -fno-stack-protector -fno-common $(EXTRA)
+LUA_CFLAGS = -std=c99 -fno-plt -fno-semantic-interposition -Wall -Wextra $(OPT) -fno-stack-protector -fno-common $(EXTRA)
 # Our own C follows the Tamlinux C standard.
 JIT_CFLAGS = -std=c17 -D_DEFAULT_SOURCE -Wall -Wextra -Wpedantic $(OPT) -fno-common $(EXTRA)
 LDFLAGS += -Wl,-E $(EXTRA)

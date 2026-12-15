@@ -32,6 +32,7 @@ typedef struct Ctx {
     dasm_State *D;
     const Proto *p;
     const Instruction *code;
+    lua_State *L;
     int n;          /* instructions */
     int ncells;
     int nloops;
@@ -828,7 +829,80 @@ static void jump_frame(Ctx *C) {
     |  jmp rax
 }
 
+/* A call with nargs arguments, which are known to number that many. */
+static void call_lua(Ctx *C, int pc) {
+    Instruction i = C->code[pc];
+    int a = GETARG_A(i);
+    int b = GETARG_B(i);
+
+    /* Check first. r8 = closure, r9 = Proto, r10 = TmjCode, rdi = the new
+     * frame, rdx = L->top, rcx = the callee's stack size in bytes. */
+    |  cmp byte [BASE + TAG(a)], ctb(LUA_VLCL)
+    |  jne >1
+    |  cmp dword [L + OFS_HOOKMASK], 0
+    |  jne >1
+    |  mov r8, [BASE + SLOT(a)]
+    |  mov r9, [r8 + offsetof(LClosure, p)]
+    |  mov r10, [r9 + offsetof(Proto, jit)]
+    |  test r10, r10
+    |  jz >1
+    |  movzx ecx, byte [r9 + offsetof(Proto, maxstacksize)]
+    |  shl ecx, 4
+    |  lea rdx, [BASE + SLOT(a + b)]
+    |  lea rsi, [rdx + rcx]
+    |  cmp rsi, [L + offsetof(lua_State, stack_last)]
+    |  jae >1
+    |  mov rdi, [CI + offsetof(CallInfo, next)]
+    |  test rdi, rdi
+    |  jz >1
+    |  cmp byte [r9 + offsetof(Proto, numparams)], b - 1
+    |  ja >2
+    |3:
+    |  lea rax, [=>ENTRY(C, pc + 1)]
+    |  mov [CI + OFS_JITRET], rax
+    |  mov64 rax, (uintptr_t)(C->code + pc + 1)
+    |  mov [CI + offsetof(CallInfo, u.l.savedpc)], rax
+    |  mov [L + offsetof(lua_State, top)], rdx
+    |  lea rdx, [BASE + SLOT(a)]
+    |  mov [rdi + offsetof(CallInfo, func)], rdx
+    |  lea rdx, [rdx + rcx + sizeof(StackValue)]
+    |  mov [rdi + offsetof(CallInfo, top)], rdx
+    |  mov dword [rdi + offsetof(CallInfo, callstatus)], GETARG_C(i)
+    |  mov rax, [r9 + offsetof(Proto, code)]
+    |  mov [rdi + offsetof(CallInfo, u.l.savedpc)], rax
+    |  mov [L + offsetof(lua_State, ci)], rdi
+    |  mov CI, rdi
+    |  jmp aword [r10 + offsetof(TmjCode, start)]
+    |.cold
+    |2:                      // missing arguments are nil
+    |  movzx eax, byte [r9 + offsetof(Proto, numparams)]
+    |  sub eax, b - 1
+    |4:
+    |  mov byte [rdx + offsetof(TValue, tt_)], LUA_VNIL
+    |  add rdx, sizeof(StackValue)
+    |  sub eax, 1
+    |  jnz <4
+    |  jmp <3
+    |1:
+    |  lea rax, [=>ENTRY(C, pc + 1)]
+    |  mov [CI + OFS_JITRET], rax
+    HELPER(C, pc, tmj_h_call);
+    |  test rax, rax
+    |  jnz >1
+    |  reloadbase
+    trapcheck(C, pc + 1, pc + 1);
+    |.cold
+    |  jmp =>pc + 1
+    |1:
+    jump_frame(C);
+    |.code
+}
+
 static void call(Ctx *C, int pc) {
+    if (GETARG_B(C->code[pc]) != 0) {
+        call_lua(C, pc);
+        return;
+    }
     /* Where the callee should return to, if it is a Lua function. */
     |  lea rax, [=>ENTRY(C, pc + 1)]
     |  mov [CI + OFS_JITRET], rax
@@ -1021,6 +1095,77 @@ static void cold_helper(Ctx *C, int pc, void (*fn)(void)) {
 
 #define FN(f) ((void (*)(void))(f))
 
+/*
+ * Look up method key of register b. Tries the object itself, then, in the
+ * .cold section, the table that __index in its metatable names.
+ */
+static void self(Ctx *C, int pc, const TValue *key, int cell) {
+    Instruction i = C->code[pc];
+    int a = GETARG_A(i);
+    int b = GETARG_B(i);
+    Table **stringmt = &G(C->L)->mt[LUA_TSTRING];
+    TValue index;
+
+    setsvalue(C->L, &index, G(C->L)->tmname[TM_INDEX]);
+    |  cmp byte [BASE + TAG(b)], T_TAB
+    |  jne >2
+    |  mov rax, [BASE + SLOT(b)]
+    findfield(C, key, cell);
+    |3:
+    |  mov rcx, [rcx]
+    |  mov rsi, [BASE + SLOT(b)]
+    |  movzx r8d, byte [BASE + TAG(b)]
+    |  mov [BASE + SLOT(a + 1)], rsi
+    |  mov byte [BASE + TAG(a + 1)], r8b
+    |  mov [BASE + SLOT(a)], rcx
+    |  mov byte [BASE + TAG(a)], dl
+    |.cold
+    |1:                      // walk the hash chain: is it really absent?
+    |  movzx ecx, byte [rax + offsetof(Table, lsizenode)]
+    |  mov edx, 1
+    |  shl edx, cl
+    |  sub edx, 1
+    |  and edx, (int)tsvalue(key)->hash
+    |  lea rdx, [rdx + rdx*2]
+    |  shl rdx, 3
+    |  add rdx, [rax + offsetof(Table, node)]
+    |  mov64 rsi, bits(key)
+    |4:
+    |  cmp [rdx + offsetof(Node, u.key_val)], rsi
+    |  je >1
+    |  movsxd rcx, dword [rdx + offsetof(Node, u.next)]
+    |  test rcx, rcx
+    |  jz >5
+    |  lea rcx, [rcx + rcx*2]
+    |  lea rdx, [rdx + rcx*8]
+    |  jmp <4
+    |5:
+    |  mov rax, [rax + offsetof(Table, metatable)]
+    |6:
+    |  test rax, rax
+    |  jz >1
+    findfield(C, &index, cell + 1);
+    |  cmp dl, T_TAB
+    |  jne >1
+    |  mov rax, [rcx]
+    findfield(C, key, cell);
+    |  jmp <3
+    |2:
+    |  movzx eax, byte [BASE + TAG(b)]
+    |  and eax, 0x0f
+    |  cmp eax, LUA_TSTRING
+    |  jne >1
+    |  mov64 rax, (uintptr_t)stringmt
+    |  mov rax, [rax]
+    |  jmp <6
+    |1:
+    helper_cell(C, pc, cell, FN(tmj_h_self));
+    |  jmp =>pc + 1
+    |.code
+}
+
+_Static_assert(sizeof(Node) == 24, "self() scales by 24");
+
 /* ------------------------------------------------------------------ */
 
 static void instruction(Ctx *C, int pc) {
@@ -1088,16 +1233,9 @@ static void instruction(Ctx *C, int pc) {
         cold_cell(C, pc, cell, FN(tmj_h_getfield));
         break;
     case OP_SELF:
-        cell = C->ncells++;
-        loadtable(C, GETARG_B(i));
-        /* find first: giving up must leave the registers alone */
-        findfield(C, k + GETARG_C(i), cell);
-        |  mov rcx, [rcx]
-        |  mov [BASE + SLOT(a + 1)], rax
-        |  mov byte [BASE + TAG(a + 1)], T_TAB
-        |  mov [BASE + SLOT(a)], rcx
-        |  mov byte [BASE + TAG(a)], dl
-        cold_cell(C, pc, cell, FN(tmj_h_self));
+        cell = C->ncells;
+        C->ncells += 2;
+        self(C, pc, k + GETARG_C(i), cell);
         break;
     case OP_GETTABLE:
         loadtable(C, GETARG_B(i));
@@ -1328,7 +1466,7 @@ static void count(const Proto *p, int *ncells, int *nloops) {
 
     *ncells = *nloops = 0;
     for (pc = 0; pc < p->sizecode; pc++) {
-        *ncells += tmj_hascell(GET_OPCODE(p->code[pc]));
+        *ncells += tmj_cells(GET_OPCODE(p->code[pc]));
         *nloops += tmj_loopstart(p->code, pc) >= 0;
     }
 }
@@ -1342,9 +1480,9 @@ int tmj_compile(lua_State *L_, TmjState *J, Proto *p) {
     int ncells, nloops;
     int pc, rc = -1;
 
-    (void)L_;
     count(p, &ncells, &nloops);
     memset(C, 0, sizeof *C);
+    C->L = L_;
     C->p = p;
     C->code = p->code;
     C->n = n;
@@ -1436,6 +1574,7 @@ int tmj_compile(lua_State *L_, TmjState *J, Proto *p) {
                     (uint32_t)dasm_getpclabel(Dst, (unsigned)ENTRY(C, pc));
             }
         }
+        out->start = out->mc + out->entry[0];
         p->jit = out;
     } else {
         free(out->cells);

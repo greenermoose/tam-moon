@@ -3,8 +3,8 @@
 `tam-moon` is Lua 5.5 with a just-in-time compiler, so that Tamlinux
 scripts use one Lua version and run faster than under plain `lua`.
 
-- **Current version:** `0.2.0` (branch `dev`)
-- **Progress:** 2 of 6 phases done. PH03 is in progress.
+- **Current version:** `0.3.0` (branch `dev`)
+- **Progress:** 3 of 6 phases done. PH04 is next.
 - **Versioning:** each phase ends at a minor version; patch versions are
   fixes and steps inside a phase.
 
@@ -14,7 +14,7 @@ scripts use one Lua version and run faster than under plain `lua`.
 | --- | --- | --- | --- | --- |
 | **PH01** | 0.0.0–0.1.0 | Standard repository; plain Lua 5.5.1 builds and passes its tests | [P01-foundation.md](plans/P01-foundation.md) | Done (2026-12-15) |
 | **PH02** | 0.2.0 | Prove the JIT on arithmetic and loops, or stop | [P02-proof.md](plans/P02-proof.md) | Done (2026-12-15) |
-| **PH03** | 0.3.0 | Complete the baseline JIT | [P03-baseline-jit.md](plans/P03-baseline-jit.md) | In progress |
+| **PH03** | 0.3.0 | Complete the baseline JIT | [P03-baseline-jit.md](plans/P03-baseline-jit.md) | Done (2026-12-15) |
 | **PH04** | 0.4.0 | FFI library and `bit` module | [P04-ffi.md](plans/P04-ffi.md) | Planned |
 | **PH05** | 0.5.0 | Direct calls and register use | [P05-fast-paths.md](plans/P05-fast-paths.md) | Planned |
 | **PH06** | 0.6.0 | Run two real scripts and compare with LuaJIT | [P06-migration-pilot.md](plans/P06-migration-pilot.md) | Planned |
@@ -47,7 +47,7 @@ scripts use one Lua version and run faster than under plain `lua`.
 
 | Version | Milestone | Status |
 | --- | --- | --- |
-| **0.3.0** | Fields, arrays, upvalues, methods, calls and returns compile | In progress |
+| **0.3.0** | Fields, arrays, upvalues, methods, calls and returns compile | Done (2026-12-15) |
 
 ### Phase PH04: FFI (0.4.0) — [P04-ffi.md](plans/P04-ffi.md)
 

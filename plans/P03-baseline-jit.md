@@ -1,6 +1,6 @@
 # P03: Baseline JIT (PH03)
 
-- **Status:** in progress
+- **Status:** done, 2026-12-15
 - **Goal:** compile every common instruction.
 
 ## Versions
@@ -13,6 +13,12 @@
 - At least 1.5x faster than plain Lua on the geometric mean of the ten
   benchmarks, and none more than 5% slower.
 - The PH02 test modes still pass, and so does `make sanitize`.
+
+## Result
+
+Median of five runs on one machine. The mean of the ten benchmarks is
+2.34x plain Lua, and none is slower. Calls run 2.5x, methods 2.4x, fields
+4.9x and byte-scan 3.9x as fast.
 
 ## Dependencies
 

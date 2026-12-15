@@ -43,6 +43,12 @@
 #define CHECKGC(limit) \
     luaC_condGC(L, (SAVEPC(), L->top.p = (limit)), (void)0)
 
+/* Remember that h holds the value v, found by its string key. */
+static void note(TmjCell *cell, const Table *h, const TValue *v) {
+    cell->node = (uint32_t)((const char *)v - (const char *)h->node);
+    cell->lsize = h->lsizenode;
+}
+
 /*
  * t[k] for a constant string key. Notes where the key lives in the cell, so
  * compiled code finds it without a search next time.
@@ -56,8 +62,7 @@ static void getstr_slow(lua_State *L, CallInfo *ci, const Instruction *pc,
         const TValue *v = luaH_Hgetshortstr(hvalue(t), tsvalue(k));
 
         if (!isempty(v)) {
-            cell->node = (uint32_t)((const char *)v - (const char *)h->node);
-            cell->lsize = h->lsizenode;
+            note(cell, h, v);
             setobj2s(L, ra, v);
             return;
         }
@@ -81,8 +86,29 @@ void tmj_h_self(lua_State *L, const Instruction *pc, TmjCell *cell) {
     FRAME();
     TValue *t = VB();
 
+    TValue *k = KVAL() + GETARG_C(i);
+    Table *mt = NULL;
+
     setobj2s(L, ra + 1, t);
-    getstr_slow(L, ci, pc, t, KVAL() + GETARG_C(i), ra, cell);
+    if (ttisstring(t)) {
+        mt = G(L)->mt[LUA_TSTRING];
+    } else if (ttistable(t) &&
+               isempty(luaH_Hgetshortstr(hvalue(t), tsvalue(k)))) {
+        mt = hvalue(t)->metatable;
+    }
+    if (mt != NULL) {   /* a method is usually in the table __index names */
+        const TValue *index = luaH_Hgetshortstr(mt, G(L)->tmname[TM_INDEX]);
+        if (ttistable(index)) {
+            const TValue *v = luaH_Hgetshortstr(hvalue(index), tsvalue(k));
+            if (!isempty(v)) {
+                note(cell + 1, mt, index);
+                note(cell, hvalue(index), v);
+                setobj2s(L, ra, v);
+                return;
+            }
+        }
+    }
+    getstr_slow(L, ci, pc, t, k, ra, cell);
 }
 
 void tmj_h_gettable(lua_State *L, const Instruction *pc) {
@@ -384,10 +410,53 @@ static TmjTarget return_target(lua_State *L, const CallInfo *ci) {
     return ci->previous->u.l.jitret;
 }
 
+/* Do a few small library functions here, in their usual cases, when one
+ * result is wanted. Returns 0 to make a normal call. */
+static int fastcall(lua_State *L, StkId ra, int nargs) {
+    const TmjState *J = G(L)->jit;
+    lua_CFunction f = fvalue(s2v(ra));
+    const TValue *x = s2v(ra + 1);
+
+    /* A normal call would grow the stack first; let it. */
+    if (L->stack_last.p - (ra + 1 + nargs) <= LUA_MINSTACK) {
+        return 0;
+    }
+    if (f == J->byte) {
+        const TValue *n = s2v(ra + 2);
+        size_t len;
+        const char *s;
+
+        if (nargs != 2 || !ttisstring(x) || !ttisinteger(n)) {
+            return 0;
+        }
+        s = getlstr(tsvalue(x), len);
+        if (l_castS2U(ivalue(n)) - 1u >= len) {
+            return 0;
+        }
+        setivalue(s2v(ra), cast_uchar(s[ivalue(n) - 1]));
+        return 1;
+    }
+    if (f == J->floor && nargs == 1) {
+        lua_Integer n;
+
+        if (!ttisnumber(x) || !luaV_tointegerns(x, &n, F2Ifloor)) {
+            return 0;
+        }
+        setivalue(s2v(ra), n);
+        return 1;
+    }
+    return 0;
+}
+
 TmjTarget tmj_h_call(lua_State *L, const Instruction *pc) {
     FRAME();
     int b = GETARG_B(i);
     CallInfo *newci;
+
+    if (b != 0 && ttislcf(s2v(ra)) && GETARG_C(i) == 2 &&
+        L->hookmask == 0 && fastcall(L, ra, b - 1)) {
+        return NULL;
+    }
 
     if (b != 0) {
         L->top.p = ra + b;

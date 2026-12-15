@@ -980,7 +980,7 @@ static void findfield(Loop *R, int t, const TValue *key) {
     int cell = 0, pc;
 
     for (pc = 0; pc < R->pc; pc++) {
-        cell += tmj_hascell(GET_OPCODE(R->code[pc]));
+        cell += tmj_cells(GET_OPCODE(R->code[pc]));
     }
     |  movzx r11d, byte [Rq(t)+ offsetof(Table, lsizenode)]
     |  cmp r11b, byte [CELLS + CELL(cell) + offsetof(TmjCell, lsize)]

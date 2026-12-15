@@ -177,8 +177,21 @@ static int jit_status(lua_State *L) {
     return 2;
 }
 
+static lua_CFunction libfunction(lua_State *L, const char *lib,
+                                 const char *name) {
+    lua_CFunction f = NULL;
+
+    if (lua_getglobal(L, lib) == LUA_TTABLE) {
+        lua_getfield(L, -1, name);
+        f = lua_tocfunction(L, -1);
+        lua_pop(L, 1);
+    }
+    lua_pop(L, 1);
+    return f;
+}
+
 /* Find the iterator functions that pairs and ipairs return. */
-static void find_iterators(lua_State *L) {
+static void find_functions(lua_State *L) {
     TmjState *J = G(L)->jit;
 
     if (lua_getglobal(L, "next") == LUA_TFUNCTION) {
@@ -191,6 +204,8 @@ static void find_iterators(lua_State *L) {
         J->ipairs_iter = lua_tocfunction(L, -1);
     }
     lua_pop(L, 1);
+    J->byte = libfunction(L, "string", "byte");
+    J->floor = libfunction(L, "math", "floor");
 }
 
 #else
@@ -216,7 +231,7 @@ static int jit_status(lua_State *L) {
     return 2;
 }
 
-static void find_iterators(lua_State *L) {
+static void find_functions(lua_State *L) {
     (void)L;
 }
 
@@ -230,7 +245,7 @@ static const luaL_Reg jitlib[] = {
 };
 
 LUAMOD_API int tmj_openlib(lua_State *L) {
-    find_iterators(L);
+    find_functions(L);
     luaL_newlib(L, jitlib);
     lua_pushliteral(L, "tam-moon " TAM_MOON_VERSION);
     lua_setfield(L, -2, "version");

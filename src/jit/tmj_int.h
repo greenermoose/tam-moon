@@ -40,6 +40,9 @@ typedef struct TmjState {
     /* Iterators that compiled loops run without a call, or NULL. */
     lua_CFunction next;
     lua_CFunction ipairs_iter;
+    /* Library functions that tmj_h_call does itself, or NULL. */
+    lua_CFunction byte;
+    lua_CFunction floor;
 } TmjState;
 
 /* Reserve size bytes of writable code memory. Returns NULL when out of

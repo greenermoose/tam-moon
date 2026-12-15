@@ -45,10 +45,17 @@ static inline int tmj_fits32(lua_Integer v) {
     return v >= INT32_MIN && v <= INT32_MAX;
 }
 
-/* Whether the instruction uses a TmjCell; cells are numbered in order. */
-static inline int tmj_hascell(OpCode op) {
-    return op == OP_GETTABUP || op == OP_GETFIELD || op == OP_SELF ||
-           op == OP_SETTABUP || op == OP_SETFIELD;
+/* How many TmjCells the instruction uses; they are numbered in order. A
+ * method lookup has a second one, for __index in the metatable. */
+static inline int tmj_cells(OpCode op) {
+    switch (op) {
+    case OP_GETTABUP: case OP_GETFIELD: case OP_SETTABUP: case OP_SETFIELD:
+        return 1;
+    case OP_SELF:
+        return 2;
+    default:
+        return 0;
+    }
 }
 
 /* Whether the instruction ends a loop, and where the loop starts. Such
