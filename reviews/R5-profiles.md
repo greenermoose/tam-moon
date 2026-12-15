@@ -92,3 +92,39 @@ library itself.
   `tmj_h_tforcall` and `tmj_h_getfield` together account for 0.05%.
 - **Timer.** Startup and parsing lead the sampled costs. The profile
   gives no case for steps 8–10.
+
+## Review
+
+- **Date:** 2026-12-15
+- **Reviewer:** Claude Code 2.1.347, Claude Opus 5.5
+- **Revision:** e430293 (0.4.2)
+- **Scope:** this report and steps 8 to 10 of P05. `make test` and
+  `make sanitize` passed. The index times were repeated and agree with the
+  table. `make bench`, the linter and the timer were not repeated.
+
+### 1. SHA-256 is most of the index time
+
+- **Evidence:** a clock around `tam.sha256` gave 28.1 of 34.2 seconds, for
+  3,071 calls and 40.3 MB. LuaJIT spends 0.4 of its 3.9 seconds there.
+- **Trial:** a throwaway version of step 10 for eight `bit` functions cut
+  the build from 34.6 to 18.6 seconds (one run each). The output was the
+  same except for the key order of the cache file.
+- **Nested calls matter.** Hashing 1 MB took 0.71 seconds before, 0.50 with
+  shortcuts for calls with fixed arguments and results only, and 0.28 with
+  open ones too. LuaJIT takes 0.01.
+- **Status:** step 10 is rewritten for this.
+
+### 2. Steps 8 and 9 have no case
+
+- **Evidence:** their two helpers take 0.20% of the linter's cycles and
+  0.05% of the indexer's. That leaves out the functions they call, but none
+  of those stands out as a loop cost.
+- **Status:** both steps are deferred.
+
+### 3. Step 8 named the wrong slot (medium)
+
+- **Where:** P05 step 8
+- **What:** it looked for the `ipairs` counter in `ra + 2`. Lua 5.5 keeps it
+  in `ra + 3`, so the shortcut would never have run, and no test would have
+  failed.
+- **Status:** fixed in the plan

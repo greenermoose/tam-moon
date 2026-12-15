@@ -3,7 +3,7 @@
 `tam-moon` is Lua 5.5 with a just-in-time compiler, so that Tamlinux
 scripts use one Lua version and run faster than under plain `lua`.
 
-- **Current version:** `0.4.1` (branch `dev`)
+- **Current version:** `0.4.2` (branch `dev`)
 - **Progress:** 4 of 6 phases done.
 - **Versioning:** each phase ends at a minor version; patch versions are
   fixes and steps inside a phase.
@@ -16,7 +16,7 @@ scripts use one Lua version and run faster than under plain `lua`.
 | **PH02** | 0.2.0 | Prove the JIT on arithmetic and loops, or stop | [P02-proof.md](plans/P02-proof.md) | Done (2026-12-15) |
 | **PH03** | 0.3.0 | Complete the baseline JIT | [P03-baseline-jit.md](plans/P03-baseline-jit.md) | Done (2026-12-15) |
 | **PH04** | 0.4.0 | FFI library and `bit` module | [P04-ffi.md](plans/P04-ffi.md) | Done (2026-12-15) |
-| **PH05** | 0.5.0 | Speed up what real scripts need | [P05-fast-paths.md](plans/P05-fast-paths.md) | Planned |
+| **PH05** | 0.5.0 | Speed up what real scripts need | [P05-fast-paths.md](plans/P05-fast-paths.md) | In progress |
 | **PH06** | 0.6.0 | Run two real scripts and compare with LuaJIT | [P06-migration-pilot.md](plans/P06-migration-pilot.md) | Planned |
 
 ## Decided
@@ -30,6 +30,8 @@ scripts use one Lua version and run faster than under plain `lua`.
 
 - 2026-12-15: P04 to P06 are split into steps for another agent to
   implement. Claude reviews at the stops the plans name.
+- 2026-12-15: In P05, speed up the `bit` functions (step 10) and defer
+  steps 8 and 9, because profiles of real scripts show no gain from them.
 - 2026-12-15: In the FFI, C integers are plain Lua numbers and a NULL
   pointer is `nil`.
 

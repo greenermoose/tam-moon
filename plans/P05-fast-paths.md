@@ -1,6 +1,7 @@
 # P05: Fast paths (PH05)
 
-- **Status:** not started. Hot inner loops already keep numbers in CPU
+- **Status:** in progress. Step 7 is done, steps 8 and 9 are deferred, and
+  step 10 is next. Hot inner loops already keep numbers in CPU
   registers, and calls between compiled functions are direct; both came
   earlier, in PH02 and PH03.
 - **Goal:** speed up what real scripts spend their time on.
@@ -34,7 +35,8 @@ A mistake here gives wrong answers, not error messages. So:
 
 ## Step 7: measure real scripts (version 0.4.2)
 
-Status: done (W16). See [R5](../reviews/R5-profiles.md). Review pending.
+Status: done (W16). See [R5](../reviews/R5-profiles.md), which includes the
+review.
 
 No optimizing in this step.
 
@@ -57,9 +59,10 @@ No optimizing in this step.
 
 **Then stop. Claude reviews, and Fred chooses which steps below to do.**
 
-## Step 8: `pairs` and `ipairs` loops (version 0.4.3)
+## Step 8: `pairs` and `ipairs` loops (deferred)
 
-Status: not started. Only `tmj_helpers.c`.
+Status: deferred. R5 shows no gain in real scripts. Do not start it unless
+a new profile calls for it and Fred says so. Only `tmj_helpers.c`.
 
 `tmj_h_tforcall` makes a full call for every item. `TmjState` already
 holds the addresses of `next` and of the `ipairs` iterator.
@@ -69,9 +72,10 @@ holds the addresses of `next` and of the `ipairs` iterator.
   key, call `luaH_next`, and set `ra + 3` and `ra + 4`. Set missing results
   beyond those to nil, as `GETARG_C(i)` asks. At the end, `ra + 3` becomes
   nil.
-- If it equals `J->ipairs_iter`, `ra + 1` is a table and `ra + 2` an
-  integer: read the next item with `luaH_getint`. If it is empty and the
-  table has a metatable, make the normal call.
+- If it equals `J->ipairs_iter`, `ra + 1` is a table and `ra + 3` an
+  integer: read the next item with `luaH_getint`. The counter is in
+  `ra + 3`; `ra + 2` holds the closing value (`OP_TFORCALL` in `lvm.c`).
+  If the item is empty and the table has a metatable, make the normal call.
 - `luaH_next` raises an error for a bad key, so save the state first.
 
 Test: all sizes of array and hash part, values set to nil while
@@ -81,9 +85,10 @@ key, and a hook set inside the loop.
 
 Add benchmarks `pairs` and `ipairs` to `tests/bench/bench.lua`.
 
-## Step 9: fields inherited through `__index` (version 0.4.4)
+## Step 9: fields inherited through `__index` (deferred)
 
-Status: not started. `tmj_helpers.c`, `tmj_x64.h` and `tmj_x64.dasc`.
+Status: deferred, for the same reason as step 8. `tmj_helpers.c`,
+`tmj_x64.h` and `tmj_x64.dasc`.
 
 `self()` in `tmj_x64.dasc` finds a method in the table that `__index`
 names. Do the same for `OP_GETFIELD`, so that `object.default` is as fast.
@@ -98,23 +103,63 @@ Test: copy the methods part of `tests/programs/calls.lua` and read plain
 fields instead. Add `false` values, a value set to nil in the middle
 table, and `rawset` on the object.
 
-## Step 10: more library shortcuts (version 0.4.5)
+## Step 10: shortcuts for the `bit` functions (version 0.4.3)
 
-Status: not started. `tmj_helpers.c`, `tmj.c` and `tmj_int.h`.
+Status: not started. This is the next step. `src/jit/tmj_helpers.c`,
+`src/ffi/bit.c` and a small new header, `src/ffi/bit.h`.
 
-`fastcall` does `string.byte` and `math.floor`. Add only functions that
-`reviews/R5-profiles.md` shows near the top. Likely ones: `string.sub`
-with two integers, `string.char` with one, `type`, `select("#", ...)`,
-`rawget`, `math.min` and `math.max` with two numbers.
+SHA-256 takes 28 of the 34 seconds of a cold index build, nearly all of it
+in calls to `bit`. `fastcall` already does `string.byte` and `math.floor`
+without a call. Add `tobit`, `band`, `bor`, `bxor`, `bnot`, `lshift`,
+`rshift` and `ror`, and nothing else.
 
-For each: find it once by name in `find_functions`; handle the usual case
-only; return 0 for anything else, before changing anything. One that
-allocates, such as `string.sub`, must save the state and run the garbage
-collector check as `OP_CONCAT` does. Errors must keep the same text, so
-leave them to the normal call.
+- **Finding them.** `bit` is loaded by `require`, after `find_functions` has
+  run, so that cannot look them up. Make the eight functions in `bit.c`
+  non-static, declare them in `bit.h`, and compare addresses. A script that
+  replaces one then gets its own version.
+- **Usual case only.** Every argument is an integer, and there is at least
+  one, or two for the shifts and `ror`. For anything else, return 0 before
+  changing anything: the normal call converts floats and strings and raises
+  the errors.
+- **Same results.** Reduce each argument to 32 bits, use only the low 5 bits
+  of a shift count, and give a signed 32-bit result, as `bit.c` does.
+  Rotating by 0 must not shift by 32. Extra arguments to `tobit`, `bnot`,
+  the shifts and `ror` are ignored.
+- **Nested calls.** In `bxor(ror(x, 7), ror(x, 18))` the last `ror` has
+  `C == 0` (all results wanted) and `bxor` has `B == 0` (arguments up to
+  `L->top`). `tmj_h_call` skips `fastcall` for both. Allow them:
+  - if `B` is 0, the argument count is `L->top.p - ra - 1`;
+  - if `C` is 0, set `L->top.p = ra + 1` after a shortcut succeeds, because
+    the next instruction reads it;
+  - if the shortcut refuses, `L->top` must be as it was.
 
-Test: each shortcut with every wrong type, missing and extra arguments,
-and the function replaced by another at run time.
+  This also reaches `string.byte` and `math.floor`, so test them too.
+- Keep the checks for hooks and stack room.
+
+Test in `tests/programs/`, with each call hot before its guard fails:
+
+- each function with floats, numeric strings, other wrong types, no
+  arguments, missing and extra arguments;
+- values at and beyond 32 bits, negative values, and shift counts of 0, 31,
+  32, 33 and -1;
+- 1 to 5 arguments to `band`, `bor` and `bxor`;
+- nested calls as the last argument, in a `return`, in a table constructor
+  and after `...`, with `string.byte` and `math.floor` as well;
+- a nested call whose shortcut refuses;
+- a function replaced at run time, and a hook set inside the loop;
+- SHA-256 of short texts with known results.
+
+Add a benchmark `bits` to `tests/bench/bench.lua`: a loop of nested `bxor`,
+`ror` and `band`. Load `bit` with `require` inside the benchmark, and skip
+it where that fails, because plain Lua has no `bit`. Check that
+`tests/bench/run.lua` accepts the missing result.
+
+Done when a cold index build, measured as in step 7, takes less than 20
+seconds (it took 34), with the same output as before. The key order of the
+cache file may differ. Add the new time to `reviews/R5-profiles.md`. A
+prototype reached 18.6 seconds. If you miss the target, stop and report.
+
+Update `arch/jit.md`, which names the functions that `tmj_h_call` does.
 
 ## Step 11: finish (version 0.5.0)
 
@@ -143,4 +188,4 @@ None added.
 
 ## Open points
 
-- Which of steps 8 to 10 to do. Fred decides after step 7.
+None. Fred chose on 2026-12-15: step 10 for `bit`, then step 11.

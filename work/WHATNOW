@@ -3,7 +3,7 @@ WHATNOW
 What tam-moon is doing now and what comes next. Read this first; revise
 it at the end of every session (work/README-work).
 
-Updated: 2026-12-15, with W16
+Updated: 2026-12-15, with W17
 
 
 STATE
@@ -58,15 +58,20 @@ STATE
   Differences from LuaJIT table. PH04 is done. Review R4 of
   steps 5 and 6 is done and its findings are fixed (W15).
   P05 step 7 is done (W16). R5 measures the three scratch ports.
-  The only port edit was in build-index.lua. The cold index
-  profile points to SHA-256 bit calls as a step 10 candidate.
+  The only port edit was in build-index.lua. The review of R5 is
+  done (W17): SHA-256 takes 28 of the 34 seconds of a cold index
+  build. Steps 8 and 9 are deferred, and step 10 is rewritten.
 
 
 NEXT
 
-  Claude reviews reviews/R5-profiles.md. Fred chooses which of
-  P05 steps 8 to 10 to do after the review. Steps 11 to 14 remain
-  in P05 and P06, with the prompts in plans/P08-prompts.md.
+  1. P05 step 10 (0.4.3): shortcuts for eight bit functions,
+     including nested calls. Done when a cold index build takes
+     less than 20 seconds.
+  2. P05 step 11 (0.5.0), then Claude reviews.
+  3. P06, steps 12 to 14.
+
+  The prompts are in plans/P08-prompts.md. Skip steps 8 and 9.
   P06 step 13 (count the Lua 5.1 habits) has no dependency on
   the preceding steps.
 
@@ -91,7 +96,7 @@ BENCHMARKS
 
 WAITING FOR FRED
 
-  Choose which fast paths to pursue after Claude reviews R5.
+  Nothing.
 
 
 WATCH OUT

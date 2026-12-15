@@ -64,6 +64,7 @@ IN THIS REPOSITORY
   R2-r1-fixes.md       the fixes for R1
   R3-const-structs.md  the fixes for R2, and const structs
   R4-callbacks.md      the fixes for R3, and steps 5 and 6 of P04
+  R5-profiles.md       profiles of three real scripts (step 7 of P05)
 
   Add one line per review: its file name and
   what it reviewed.
