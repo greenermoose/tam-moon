@@ -297,6 +297,9 @@ size_t tmf_typename(char *buf, size_t sz, const CType *t) {
         tmn_puts(&n, "?");
         return n.len;
     }
+    if (t->isconst && t->kind != CT_PTR) {
+        tmn_puts(&n, "const ");
+    }
     switch (t->kind) {
     case CT_VOID:
         tmn_puts(&n, "void");
@@ -406,6 +409,11 @@ static int tmf_layout_rec(CType *t, int packed, size_t alignmin,
         if (t->complete || t->isvla) {
             return 0;
         }
+        if (t->elem != NULL && !t->elem->complete &&
+            tmf_layout_rec(t->elem, packed, 0, err, errsz,
+                           depth + 1) < 0) {
+            return -1;
+        }
         if (t->elem == NULL || !t->elem->complete) {
             char tmp[160];
             tmf_typename(tmp, sizeof tmp, t->elem);
@@ -431,10 +439,35 @@ static int tmf_layout_rec(CType *t, int packed, size_t alignmin,
             CType *ft = t->fields[i].type;
             size_t fa;
             if (ft == NULL || !ft->complete) {
-                char tmp[160];
-                tmf_typename(tmp, sizeof tmp, ft);
-                snprintf(err, errsz, "member type '%s' is incomplete", tmp);
-                return -1;
+                if (ft != NULL && tmf_layout_rec(ft, packed, 0, err,
+                                                 errsz, depth + 1) == 0 &&
+                    ft->complete) {
+                    /* Layered types completed by the recursive call. */
+                }
+                else if (t->kind == CT_STRUCT && i == t->nfields - 1 &&
+                         ft != NULL && ft->kind == CT_ARRAY &&
+                         ft->isvla && !ft->isqmark && ft->elem != NULL &&
+                         ft->elem->complete) {
+                    /* A flexible array member: it adds alignment but
+                    ** no size, and the type stays incomplete. */
+                    fa = packed ? 1 : ft->elem->align;
+                    if (fa == 0) {
+                        fa = 1;
+                    }
+                    if (fa > maxalign) {
+                        maxalign = fa;
+                    }
+                    off = tmf_alignup(off, fa);
+                    t->fields[i].offset = off;
+                    continue;
+                }
+                else {
+                    char tmp[160];
+                    tmf_typename(tmp, sizeof tmp, ft);
+                    snprintf(err, errsz, "member type '%s' is incomplete",
+                             tmp);
+                    return -1;
+                }
             }
             fa = packed ? 1 : (ft->align > 0 ? ft->align : 1);
             if (fa > maxalign) {

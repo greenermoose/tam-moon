@@ -33,6 +33,7 @@ typedef struct CField {
 typedef struct CType {
     int kind;
     int isunsigned, isconst, isvararg, isvla, complete;
+    int isqmark;           /* array sized by [?], not [] */
     size_t size, align;
     struct CType *elem;    /* pointed to, element, or result type */
     size_t count;          /* array elements */
@@ -123,6 +124,9 @@ void tmf_storefunction(lua_State *L, const CType *t, void *addr, int idx);
 ** the pointer it holds, or its own storage, or NULL for a non-cdata.
 */
 int tmf_callfun(lua_State *L, const CType *ft, void *fn, int first);
+int tmf_cdata_size(lua_State *L, int idx, size_t *out);
+int tmf_cfuncaddr(lua_State *L, int idx, void **addr,
+                  const CType **ft);
 void *tmf_cdataaddr(lua_State *L, int idx);
 
 #endif

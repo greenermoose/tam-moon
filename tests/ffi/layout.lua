@@ -244,4 +244,21 @@ for i = 1, 20 do
     off(name, "struct " .. name, "b")
 end
 
+cdef("struct ArrArr { int a[2][2]; char t; };")
+q("struct ArrArr", "struct ArrArr")
+off("struct ArrArr", "struct ArrArr", "a")
+off("struct ArrArr", "struct ArrArr", "t")
+
+cdef("struct Flex1 { int n; char data[]; };")
+q("struct Flex1", "struct Flex1")
+off("struct Flex1", "struct Flex1", "n")
+off("struct Flex1", "struct Flex1", "data")
+
+cdef("struct Flex2 { int n; double d[]; };")
+q("struct Flex2", "struct Flex2")
+off("struct Flex2", "struct Flex2", "d")
+
+print("sizeof vla with n", num(ffi.sizeof("int[?]", 10)))
+print("sizeof vla char with n", num(ffi.sizeof("char[?]", 7)))
+
 print("end of layout")

@@ -24,6 +24,9 @@ typedef union { int i; double d; } U;
 typedef struct { struct { int v; } sin; int w; } HasInner;
 typedef struct { struct { int v; } ; int w; } HasAnon;
 enum Enew { ENA = 4, ENB };
+typedef struct { int k; union { int i; float f; }; int z; } AnonU;
+typedef struct { struct { int x; int y; }; int z; } AnonS;
+typedef struct { int n; char data[]; } FlexNew;
 struct IncNew;
 ]]
 
@@ -87,6 +90,44 @@ print("array of struct", fi(as[0].x), fi(as[1].y))
 local av = ffi.new("int[?]", 4, 6)
 print("vla size", fi(ffi.sizeof(av)), fi(av[3]))
 print("vla zero size", fi(ffi.sizeof(ffi.new("int[?]", 0))))
+
+print("union named i", fi(ffi.new("U", {i = 5}).i))
+print("union positional table", fi(ffi.new("U", {5}).i))
+print("anon union named", fi(ffi.new("AnonU", {k = 1, i = 2, z = 3}).i))
+local au = ffi.new("AnonU", 1, 2, 3)
+print("anon union pos args", fi(au.k), fi(au.i), fi(au.z))
+local aut = ffi.new("AnonU", {1, 2, 3})
+print("anon union pos table", fi(aut.k), fi(aut.i), fi(aut.z))
+local as2 = ffi.new("AnonS", {1, 2, 3})
+print("anon struct pos table", fi(as2.x), fi(as2.y), fi(as2.z))
+print("anon struct named", fi(ffi.new("AnonS", {x = 4, z = 6}).x))
+print("struct pos0 table", fi(ffi.new("Pair", {[0] = 7, 8}).x),
+      ff(ffi.new("Pair", {[0] = 7, 8}).y))
+print("struct too many table", fi(ffi.new("Pair", {1, 2, 3}).x),
+      ff(ffi.new("Pair", {1, 2, 3}).y))
+local a0 = ffi.new("int[3]", {[0] = 7, 8, 9})
+print("array pos0 table", fi(a0[0]), fi(a0[1]), fi(a0[2]))
+local a0s = ffi.new("int[3]", {[0] = 7, [2] = 9})
+print("array pos0 sparse", fi(a0s[0]), fi(a0s[1]), fi(a0s[2]))
+status("array too many table", function() return ffi.new("int[2]", {1, 2, 3}) end)
+status("array too many pos0",
+       function() return ffi.new("int[2]", {[0] = 1, 2, 3}) end)
+local ps = ffi.new("Pair[2]", {{1, 2}})
+print("array of struct single table", fi(ps[0].x), ff(ps[0].y),
+      fi(ps[1].x), ff(ps[1].y))
+print("char array exact string", ffi.string(ffi.new("char[3]", "abc"), 3))
+local cl = ffi.new("char[3]", "abcdef")
+print("char array longer string", ffi.string(cl, 3))
+local vt = ffi.new("int[?]", 2, {7, 8})
+print("vla init table", fi(vt[0]), fi(vt[1]), fi(ffi.sizeof(vt)))
+
+local fx = ffi.new("FlexNew")
+fx.data = "hello"
+print("flex string assign", ffi.string(fx.data))
+fx.data = {65, 66, 0}
+print("flex table assign", ffi.string(fx.data))
+local fx2 = ffi.new("FlexNew", {n = 2, data = "hi"})
+print("flex named init", fi(fx2.n), ffi.string(fx2.data))
 
 print("sizeof cdata", fi(ffi.sizeof(p)))
 print("sizeof member array", fi(ffi.sizeof(o.arr)))

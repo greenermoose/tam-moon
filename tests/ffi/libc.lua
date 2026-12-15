@@ -32,6 +32,7 @@ local C = ffi.C
 print("getpid positive", C.getpid() > 0)
 print("getpid stable", C.getpid() == C.getpid())
 print("strlen", fi(C.strlen("hello")), fi(C.strlen("")))
+print("strlen uint8 array", fi(C.strlen(ffi.new("uint8_t[4]", 65, 66))))
 
 local buf = ffi.new("char[64]")
 local n = C.snprintf(buf, ffi.sizeof(buf), "%s=%.2f", "pi", 3.5)
@@ -80,6 +81,11 @@ ffi.errno(0)
 print("open missing", fi(C.open("/tmp/tmf-libc-no-such-file", 0)))
 print("errno after open", fi(ffi.errno()))
 print("error text", ffi.string(C.strerror(ffi.errno())))
+ffi.cdef[[double sin(double);]]
+local lc = ffi.load("c")
+print("load c getpid positive", lc.getpid() > 0)
+local lm = ffi.load("m")
+print("load m sin zero", fi(lm.sin(0)))
 local fv = C.free(nil)
 print("free nil result is nil", fv == nil)
 

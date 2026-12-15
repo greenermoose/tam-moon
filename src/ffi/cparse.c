@@ -51,6 +51,7 @@ typedef struct Cons {
     int isconst;
     size_t count;
     int isvla;
+    int isqmark;
     CField *params;
     int nparams;
     int isvararg;
@@ -1663,6 +1664,7 @@ static int parse_suffixes(Parser *p, ConsVec *cv) {
             else if (tok_is_punct(p, "?")) {
                 advance(p);
                 c.isvla = 1;
+                c.isqmark = 1;
                 if (!tok_is_punct(p, "]")) {
                     return pfail(p, "expected ']' in array declarator");
                 }
@@ -1829,10 +1831,15 @@ static int parse_declarator(Parser *p, CType *base, int allow_abstract,
             nt->complete = 1;
         }
         else if (c->kind == CT_ARRAY) {
-            /* Size is left to tmf_layout, which checks it. */
+            char lerr[160];
             nt->count = c->count;
             nt->isvla = c->isvla;
+            nt->isqmark = c->isqmark;
             nt->align = t->align;
+            /* Lay out inner arrays as they are built, so an outer
+            ** array of arrays finds its element complete. Failure is
+            ** left for the caller that needs a complete type. */
+            (void)tmf_layout(nt, 0, 0, lerr, sizeof lerr);
         }
         else {                       /* CT_FUNC */
             nt->fields = c->params;

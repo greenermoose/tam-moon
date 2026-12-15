@@ -34,6 +34,8 @@ typedef struct {
 } Conv;
 typedef struct { int v; } OneConv;
 typedef struct { OneConv one; int *p; } HasOne;
+enum NegC { NCM = -1 };
+typedef struct { enum NegC e; unsigned *up; char *cp; } NegHolder;
 ]]
 
 local s = ffi.new("Conv")
@@ -139,5 +141,17 @@ status("char array from int", function() s.buf = 5 end)
 status("scalar from table new", function() return ffi.new("int", {}) end)
 status("struct from number", function() return ffi.new("OneConv", 5) end)
 status("bool new from string", function() return ffi.new("bool", "x") end)
+
+local nh = ffi.new("NegHolder")
+nh.e = -1
+print("neg enum member", fi(nh.e))
+local u8 = ffi.new("uint8_t[4]", 65, 66)
+nh.cp = u8
+print("char ptr from uint8 array", ffi.string(nh.cp, 2))
+nh.up = ffi.new("int[1]", 9)
+print("unsigned ptr from int array", fi(nh.up[0]))
+status("void ptr from string", function() s.vp = "hi" end)
+status("void ptr from const char ptr",
+       function() s.vp = ffi.cast("const char *", "hi") end)
 
 print("end of convert")

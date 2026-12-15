@@ -29,9 +29,12 @@ status("double from bool", function() s.d = true end)
 status("double new from bool", function() return ffi.new("double", true) end)
 print("int64 neg two63 ok", fi(ffi.new("int64_t", -2^63)))
 
-status("char array too long", function() s.buf = "12345678" end)
+status("char array exact fits", function() s.buf = "12345678" end)
 status("char array fits with zero", function() s.buf = "1234567" end)
 print("char array read back", ffi.string(s.buf))
+status("char array longer truncated",
+       function() s.buf = "123456789abcdef" end)
+print("char array truncated read", ffi.string(s.buf, 8))
 
 print("null ptr is nil", ffi.new("int *") == nil)
 print("cast zero ptr is nil", ffi.cast("int *", 0) == nil)
@@ -58,9 +61,10 @@ status("string of void ptr no len",
 print("string of void ptr with len", ffi.string(ffi.cast("void *", a), 4))
 status("func ptr from lua function",
        function() return ffi.new("ErrCB", function() end) end)
-status("copy past array", function() ffi.copy(s.buf, "12345678") end)
-status("copy len past array", function() ffi.copy(s.buf, "hi", 9) end)
-status("fill past array", function() ffi.fill(s.buf, 9) end)
+local ob = ffi.new("char[8]")
+status("copy past array", function() ffi.copy(ob, "12345678") end)
+status("copy len past array", function() ffi.copy(ob, "123456789", 9) end)
+status("fill past array", function() ffi.fill(ob, 9) end)
 status("copy from short string", function() ffi.copy(s.buf, "hi", 5) end)
 status("fill negative", function() ffi.fill(s.buf, -1) end)
 status("copy negative", function() ffi.copy(s.buf, "hi", -1) end)

@@ -56,6 +56,10 @@ int tmf_missing_symbol_xyz(int);
 static const int TMF_ANSWER = 42;
 enum TmfEnum { TMFE_A = 3, TMFE_B = 7 };
 int getpid(void);
+int tmf_neg(int);
+long labs(long);
+enum NegCall { NCAL = -1 };
+struct NegCallS { enum NegCall e; };
 ]]
 
 local lib = ffi.load(os.getenv("TMF_TESTLIB"))
@@ -130,11 +134,20 @@ local function loadtype(name)
     print("load", name, ok, ok and type(got) or "-")
 end
 loadtype("z")
+loadtype("c")
+loadtype("m")
 loadtype("ssl")
 loadtype("libsqlite3.so.0")
 loadtype("libxkbcommon.so.0")
 local ok = pcall(ffi.load, "tmf_no_such_lib_xyz")
 print("load missing", ok)
+
+local ns = ffi.new("struct NegCallS")
+ns.e = -1
+print("neg enum member", fi(ns.e))
+print("neg enum arg", fi(ffi.C.labs(ns.e)))
+print("void count", select("#", lib.tmf_noop()))
+print("apply C closure", fi(lib.tmf_apply(lib.tmf_neg, 5)))
 
 print("C getpid positive", ffi.C.getpid() > 0)
 print("C cached fn eq", ffi.C.getpid == ffi.C.getpid)

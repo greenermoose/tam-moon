@@ -20,6 +20,7 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "ffi/ctype.h"
@@ -79,7 +80,7 @@ int tmf_callfun(lua_State *L, const CType *ft, void *fn, int first) {
         }
         tmf_store(L, pt, &slot, first + i, 0);
         if ((pt->kind == CT_INT || pt->kind == CT_ENUM) && pt->size < 8 &&
-            pt->kind == CT_INT && !pt->isunsigned) {
+            !pt->isunsigned) {
             if (pt->size == 1) {
                 slot = (uint64_t)(int64_t)(int8_t)slot;
             }
@@ -176,6 +177,9 @@ int tmf_callfun(lua_State *L, const CType *ft, void *fn, int first) {
     errno = st->err;
     tmf_call(&c);
     st->err = errno;
+    if (rt != NULL && rt->kind == CT_VOID) {
+        return 0;
+    }
     if (rt != NULL && rt->kind == CT_FLOAT) {
         tmf_push(L, rt, &c.xmm0, 0);
     }
@@ -191,6 +195,27 @@ static int tmf_ccall(lua_State *L) {
     const CType *ft = lua_touserdata(L, lua_upvalueindex(2));
     void *fn = lua_touserdata(L, lua_upvalueindex(3));
     return tmf_callfun(L, ft, fn, 1);
+}
+
+int tmf_cfuncaddr(lua_State *L, int idx, void **addr,
+                  const CType **ft) {
+    if (lua_tocfunction(L, idx) != tmf_ccall) {
+        return 0;
+    }
+    /* The upvalues belong to the function at idx, which need not be
+    ** the closure now running, so read them with lua_getupvalue
+    ** rather than lua_upvalueindex. */
+    if (lua_getupvalue(L, idx, 2) == NULL) {
+        return 0;
+    }
+    *ft = lua_touserdata(L, -1);
+    lua_pop(L, 1);
+    if (lua_getupvalue(L, idx, 3) == NULL) {
+        return 0;
+    }
+    *addr = lua_touserdata(L, -1);
+    lua_pop(L, 1);
+    return *ft != NULL && (*ft)->kind == CT_FUNC;
 }
 
 /* ------------------------------------------------------------------ */
@@ -232,6 +257,14 @@ static int tmf_libindex(lua_State *L) {
     TmfLib *lib = lua_touserdata(L, 1);
     const char *name = luaL_checkstring(L, 2);
     int entry;
+    /* The function cache comes first, before any declaration search
+    ** or dlsym, so a cached ffi.C.name is a table lookup. */
+    lua_getiuservalue(L, 1, 1);
+    lua_getfield(L, -1, name);
+    if (!lua_isnil(L, -1)) {
+        return tmf_libresult(L);
+    }
+    lua_pop(L, 2);
     /* Constants and enum values stand for their integer value. */
     entry = tmf_decl(L, "tmf.consts", name);
     if (!lua_isnil(L, entry)) {
@@ -327,6 +360,75 @@ static void tmf_initlib(lua_State *L) {
     lua_pop(L, 1);
 }
 
+/* A .so that is a linker script (glibc's libc.so and libm.so are)
+** cannot be dlopened, but it names the real shared objects in a
+** GROUP. Load the first named object that dlopens. */
+static void *tmf_try_script(const char *path, int global) {
+    FILE *fh = fopen(path, "rb");
+    char data[65536];
+    size_t n, i = 0;
+    void *handle = NULL;
+    int mode = RTLD_NOW | (global ? RTLD_GLOBAL : RTLD_LOCAL);
+    if (fh == NULL) {
+        return NULL;
+    }
+    n = fread(data, 1, sizeof data - 1, fh);
+    fclose(fh);
+    data[n] = '\0';
+    if (strstr(data, "GROUP") == NULL && strstr(data, "INPUT") == NULL) {
+        return NULL;
+    }
+    while (i < n && handle == NULL) {
+        size_t j;
+        while (i < n && (data[i] == ' ' || data[i] == '\t' ||
+                         data[i] == '\r' || data[i] == '\n' ||
+                         data[i] == '(' || data[i] == ')')) {
+            i++;
+        }
+        j = i;
+        while (j < n && data[j] != ' ' && data[j] != '\t' &&
+               data[j] != '\r' && data[j] != '\n' && data[j] != '(' &&
+               data[j] != ')') {
+            j++;
+        }
+        if (j > i) {
+            char tok[1024];
+            size_t len = j - i < sizeof tok - 1 ? j - i : sizeof tok - 1;
+            memcpy(tok, data + i, len);
+            tok[len] = '\0';
+            if (strstr(tok, ".so") != NULL) {
+                handle = dlopen(tok, mode);
+            }
+        }
+        i = j > i ? j : i + 1;
+    }
+    return handle;
+}
+
+static void *tmf_dlopen_script(const char *name, int global) {
+    static const char *const dirs[] = {
+        "", "/usr/lib/", "/lib/", "/usr/local/lib/",
+        "/usr/lib/x86_64-linux-gnu/", "/lib/x86_64-linux-gnu/", NULL
+    };
+    int d;
+    for (d = 0; dirs[d] != NULL; d++) {
+        char path[4096];
+        size_t dl = strlen(dirs[d]);
+        size_t nl = strlen(name);
+        void *handle;
+        if (dl + nl + 1 > sizeof path) {
+            continue;
+        }
+        memcpy(path, dirs[d], dl);
+        memcpy(path + dl, name, nl + 1);
+        handle = tmf_try_script(path, global);
+        if (handle != NULL) {
+            return handle;
+        }
+    }
+    return NULL;
+}
+
 /* A plain name gets a "lib" prefix and a ".so" suffix, as in LuaJIT:
  * "z" and "libz" both try libz.so, and "z.so.1" tries libz.so.1. A
  * name with a slash is used as it is. */
@@ -363,6 +465,9 @@ static int tmf_load(lua_State *L) {
     (void)dlerror();
     handle = dlopen(buf, RTLD_NOW | (global ? RTLD_GLOBAL : RTLD_LOCAL));
     if (handle == NULL) {
+        handle = tmf_dlopen_script(buf, global);
+    }
+    if (handle == NULL) {
         err = dlerror();
         lua_pushstring(L, err != NULL ? err : "cannot load library");
         return lua_error(L);
@@ -376,12 +481,28 @@ static int tmf_load(lua_State *L) {
 
 static int tmf_sizeof(lua_State *L) {
     const CType *t = tmf_cdtypeof(L, 1);
-    if (t == NULL) {
-        t = tmf_typearg(L, 1);
+    size_t sz;
+    if (t != NULL && tmf_cdata_size(L, 1, &sz)) {
+        if (!lua_isnone(L, 2) && !lua_isnil(L, 2)) {
+            (void)luaL_checkinteger(L, 2);
+        }
+        lua_pushinteger(L, (lua_Integer)sz);
+        return 1;
     }
-    /* LuaJIT accepts an element count but does not multiply by it. */
-    if (!lua_isnone(L, 2)) {
-        (void)luaL_checkinteger(L, 2);
+    t = tmf_typearg(L, 1);
+    if (!lua_isnone(L, 2) && !lua_isnil(L, 2)) {
+        /* A count multiplies only a [?] type, as in LuaJIT; for other
+        ** types it is accepted and ignored. */
+        lua_Integer n = luaL_checkinteger(L, 2);
+        if (t->kind == CT_ARRAY && t->isvla && t->isqmark &&
+            t->elem != NULL && t->elem->complete) {
+            if (n < 0) {
+                return luaL_argerror(L, 2, "size must not be negative");
+            }
+            lua_pushinteger(L,
+                            (lua_Integer)((uint64_t)n * t->elem->size));
+            return 1;
+        }
     }
     if (!t->complete) {
         lua_pushnil(L);

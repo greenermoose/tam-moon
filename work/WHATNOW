@@ -3,7 +3,7 @@ WHATNOW
 What tam-moon is doing now and what comes next. Read this first; revise
 it at the end of every session (work/README-work).
 
-Updated: 2026-12-15, with W8
+Updated: 2026-12-15, with W9
 
 
 STATE
@@ -17,15 +17,26 @@ STATE
   pointer is nil. Step 4 is done (W8): calling C works through
   ffi.C and ffi.load, with cached closures and function pointer
   calls; structs by value still raise an error, as decision 6 says.
-  Layouts and the shared tests match luajit.
+  Layouts and the shared tests match luajit. Review R1 on steps
+  1 to 4 is fixed (W9): arrays of arrays, flexible members, union
+  and anonymous-member initialisers, the [?] type leak, pointer
+  compatibility, copy, fill and string bounds, integer casts,
+  signed enums, the function cache order, linker-script loading
+  in ffi.load, and the smaller differences in finding 14. Tests
+  are in tests/ffi/, shared with luajit plus r1.lua (tam-moon
+  only). Two sub-points keep the plan over LuaJIT and want
+  Fred's word: ffi.string never reads past a char array, and a
+  string stored in void * now needs a cast (LuaJIT's rule,
+  against the P04 table). VERSION is still 0.3.5.
 
 
 NEXT
 
   Steps 5 to 14 in plans P04, P05 and P06, one per session, with the
   prompts in plans/P08-prompts.md. P04 step 5 is next (callbacks and
-  finalizers, 0.3.6). Claude reviews after steps 4, 6, 7, 11 and 14,
-  so step 5 waits for that review.
+  finalizers, 0.3.6); the R1 review it waited for is done (W9).
+  Plain Lua functions stored into function pointers still reach
+  callback.c and raise there; ffi.C closures do not.
 
 
 BENCHMARKS
@@ -55,3 +66,9 @@ WATCH OUT
   - The language is exactly Lua 5.5. Check results against plain lua.
   - Sanitizers do not see inside generated code. Add cases to
     tests/programs/ when changing the code generators.
+  - ffi.copy, ffi.fill and flexible-member writes in LuaJIT
+    scripts can run past the nominal C size. ffi.new storage has
+    16 bytes of slack after it; do not shrink that without
+    checking tests/ffi/r1.lua and the flex cases in new.lua.
+  - make sanitize only passes outside the agent sandbox
+    (LeakSanitizer and ptrace); see W9.

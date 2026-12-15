@@ -1,0 +1,87 @@
+W9 R1 FIXES
+
+Date: 2026-12-15
+AI harness: Muse Code powered by muse-ember-1.1
+AI model: muse-ember-1.1
+Commits: the one with this file
+
+DONE
+
+  - Reviews R1 (reviews/R1-ffi-steps-1-4.md) findings 1 to 14 fixed
+    test-first, each with a failing test in tests/ffi/ (shared with
+    luajit where the plan allows, tests/ffi/r1.lua tam-moon only
+    where it does not). No finding was rejected outright; two
+    sub-points keep the plan instead of LuaJIT, below.
+  - Parser and layout: arrays of arrays lay out innermost first
+    (finding 1); a [] array as the last struct member is a flexible
+    member of size 0 (2), and [?] is now told apart from [] in
+    CType (isqmark), so sizeof("int[?]", n) multiplies, [] stays
+    incomplete, and ffi.new("int[]", n) still fails.
+  - Initialisers: a table clears the whole value once and stores
+    only what is named or listed, so unions keep their member
+    (3); anonymous struct and union members flatten for named,
+    positional table and positional argument initialisers (4);
+    array tables follow LuaJIT's sequential index rule (a [0]
+    item switches to 0-based), one item fills every element
+    including structs, extra items are an error, and long strings
+    truncate into char arrays (10).
+  - Values: an [?] cdata keeps its count in the cdata (new size
+    field) instead of copying a type per ffi.new, so repeated
+    [?] allocations no longer leak arena types (5, checked by
+    resident set size in r1.lua); same-size integers convert
+    between pointer types regardless of sign (6); ffi.copy allows
+    len+1 from a string and neither copy nor fill checks the
+    destination size, and ffi.string treats a nil length as absent
+    (7); casts to integers accept arrays and nil (8); enum members
+    and arguments are signed, so -1 reads back as -1 (9, enums
+    are a signed 32-bit int in LuaJIT, probed with a 0xffffffff
+    enumerator); storing a string or a const pointer in void *
+    needs a cast, as in LuaJIT (11, against the plan table, which
+    Fred may want to revisit); void functions return nothing,
+    void * values order against each other, long double refuses
+    numeric conversion while keeping size 16, a uint64_t float in
+    [0, 2^64) is accepted, type names spell const, the cdata
+    metatable is protected ("ffi") and its metamethods check
+    argument 1, and tmf_asdata no longer pops a value it never
+    pushed for a userdata with no metatable (14).
+  - Calls and libraries: ffi.C.name checks the function cache
+    before searching declarations or calling dlsym (13; a million
+    ffi.C.getpid() calls went from about 0.53s to about 0.31s,
+    against 0.24s with the closure in a local); ffi.load reads a
+    linker script such as libc.so or libm.so and loads the first
+    GROUP object that dlopens (14); passing an ffi.C closure
+    where a function pointer is expected uses the C address and
+    no callback slot (the step 5 note, done early because it is
+    small; plain Lua functions still reach callback.c).
+  - Cdata allocations carry 16 bytes of slack after their
+    storage, so the trailing-array writes LuaJIT allows (copy
+    into data[1], flexible members) stay inside the allocation
+    under the sanitizers.
+
+FAILED
+
+  - make sanitize inside the agent sandbox: LeakSanitizer
+    cannot work under its ptrace rules, and any os.exit in the
+    sanitizer binary aborts there, as in W5 to W8. Outside the
+    sandbox it passes. Its three "Aborted" lines are one
+    compare.sh program, 1013_unpack_at_the_limit, hitting Lua's
+    own stack assertion in all three JIT modes under
+    LUAI_ASSERT; the modes agree, so compare counts it clean.
+  - make bench: sieve reads about 25% slower than the table in
+    work/WHATNOW, and plain lua reads slower by the same
+    proportion, so it is machine state, as in W6 to W8. Every
+    other benchmark matches the table within a few percent.
+
+HANDOFF
+
+  - Step 5 of P04 is next (callbacks and finalizers, 0.3.6), as
+    planned. callback.c still raises for plain Lua functions.
+  - Two R1 sub-points keep the plan and want Fred's word before
+    changing: ffi.string of a char array never reads past the
+    array, so a trailing char data[1] filled with "hello" reads
+    back "h" (finding 7, last sentence); and finding 11 was
+    fixed to match LuaJIT although the P04 conversion table
+    allowed a string for void. Both are pinned in tests:
+    r1.lua for the first, convert.lua (shared) for the second.
+  - VERSION stays 0.3.5: no step names a version for review
+    fixes, and 0.3.6 is step 5's.
