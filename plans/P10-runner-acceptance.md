@@ -1,7 +1,7 @@
 # P10 — Run the same Lua 5.5 script with either interpreter
 
-**Status** — In progress, PH07. Current version 0.6.2 (steps 20 and 21 done;
-step 22 remaining). Begin after the
+**Status** — Done, PH07 (0.7.0; steps 20, 21 and 22 done; see
+[R11](../reviews/R11-acceptance.md)). Begin after the
 [P06 pilot](P06-migration-pilot.md). This is the last required phase.
 
 **Goal** — A caller can substitute tam-moon for stock Lua 5.5 without
@@ -54,7 +54,7 @@ affected command would be faster under plain Lua.
   absent. Demonstrate changing only the caller's interpreter setting.
   Include the exact commands in README.
 
-## Step 22 — Demonstrate a useful win and finish (0.7.0)
+## Step 22 — Demonstrate a useful win and finish (0.7.0) — Done (2026-12-16, W28, [R11](../reviews/R11-acceptance.md))
 
 Repeat P06 on the exact build from step 21. Include a short command and
 a real compute-heavy task. Verify results before timing. Include startup,

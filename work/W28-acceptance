@@ -1,0 +1,54 @@
+W28 FINAL ACCEPTANCE AND REAL SPEEDUP PROOF (P10 STEP 22)
+
+Date: 2026-12-16
+AI harness: Antigravity 1.5.32
+AI model: gemini-4-neon
+
+GUIDANCE
+
+  Fred: "/plan Do the next work slice of tam-moon" (plan approved)
+
+DONE
+
+  - Verified clean baseline make test on the exact step 21 build
+    (68bad94, 0.6.2): all 13 stages passed, 0 failed.
+  - Repeated P06 verification on clean git archive HEAD scratch trees of
+    tam-bud (9384dae8), tam-alot (48f96a6c), and libtam (0e168571) with
+    the one-time Lua 5.5 port (native-operator sha256.lua, build-index
+    for-var fix, test harness fixes). All unit tests (sha256 NIST
+    vectors, test_lua_lib, 57/57 test_lint_corpus, 43/43
+    test_build_index, 21/21 test_corpus_pipeline, make-timer parity) and
+    full outputs/generated files (3,022 assemble-corpus files, clean +
+    injected-error lint-corpus, 10 build-index files + TAM_CACHE_V5
+    state.json) matched byte-for-byte between stock lua 5.5.1 and
+    tam-moon.
+  - Ran two independent 6-pair alternating timing series (including a
+    quiet-machine repeat, startup included, cold application caches) on
+    the exact step 21 build (AMD Ryzen 7 5700U):
+    - assemble-corpus.lua (cold): 19,403.7 vs 10,727.8 ms (6/6, 1.81x)
+      and 19,218.4 vs 10,719.0 ms (6/6, 1.79x) -> recommend tam-moon.
+    - build-index.lua (cold): 15,622.4 vs 8,710.2 ms (6/6, 1.79x) and
+      15,466.4 vs 8,640.0 ms (6/6, 1.79x) -> recommend tam-moon.
+    - lint-corpus.lua: 6,690.2 vs 6,167.9 ms (6/6, 1.08x) and
+      6,634.4 vs 6,169.1 ms (6/6, 1.08x) -> recommend tam-moon.
+    - make-timer.lua wait /usr/bin/true: 3.472 vs 2.588 ms direct (6/6,
+      <1 ms), 6.674 vs 7.045 ms shell-wrapped (3/6, 0.95x), and
+      3.344 vs 3.266 ms direct repeat (4/6, inconclusive) -> keep lua.
+  - Wrote numbered acceptance review reviews/R11-acceptance.md, updated
+    reviews/README-reviews, plans/P10-runner-acceptance.md, ROADMAP.md,
+    VERSION (0.7.0), and work/WHATNOW.
+  - Ran full make test, make sanitize, make bench (2.37x geometric mean
+    vs stock lua 5.5.1), and idol-check (0 errors).
+
+FAILED
+
+  - Scratch verification initially hit /tmp tmpfs quota when holding
+    multiple 3,022-file copies simultaneously; switched build-index
+    verification to reuse one clean tree and compare outputs directly.
+
+HANDOFF
+
+  PH07 and P10 step 22 are done (0.7.0). All seven roadmap phases are
+  complete; reviews/R11-acceptance.md records the accepted revision and
+  per-command choices. Stop feature work; optional P09 remains deferred
+  and future correctness regressions are tracked as bugs.
