@@ -10,6 +10,7 @@
 
 VERSION := $(shell cat VERSION)
 PREFIX ?= $(HOME)/.local
+LUA_CMODDIR ?= $(PREFIX)/lib/lua/5.5
 DESTDIR ?=
 CC ?= cc
 LUA ?= lua
@@ -140,6 +141,7 @@ _test:
 	@$(RUN_STAGE) "Script comparison" sh tests/tools/compare-script.sh
 	@$(RUN_STAGE) "Compat native module" $(MAKE) --no-print-directory $(B)/compat/native_mod.so
 	@$(RUN_STAGE) "Stock Lua compatibility" env LUA="$(LUA)" TMF_TESTLIB=$(CURDIR)/$(B)/ffi/testlib.so TMC_NATIVELIB=$(CURDIR)/$(B)/compat SKIP="$(SLOW)" sh tests/compat/run.sh $(B)/tam-moon
+	@$(RUN_STAGE) "Staged install and uninstall" env LUA="$(LUA)" TMF_TESTLIB=$(CURDIR)/$(B)/ffi/testlib.so TMC_NATIVELIB=$(CURDIR)/$(B)/compat sh tests/install/run.sh
 	@$(RUN_STAGE) "Compare JIT modes" env SKIP=$(SLOW) sh tests/compare.sh $(B)/tam-moon tests/programs tests/luna
 
 # ltests.h turns on Lua's assertions and internal test library, and moves
@@ -185,13 +187,13 @@ install:
 
 _install:
 	+@$(RUN_STAGE) "Build tam-moon" $(MAKE) --no-print-directory binary
-	@$(RUN_STAGE) "Install" install -D -m 755 $(B)/tam-moon $(DESTDIR)$(PREFIX)/bin/tam-moon
+	@$(RUN_STAGE) "Install" sh -c 'install -D -m 755 "$$1" "$$4/bin/tam-moon" && install -D -m 755 "$$2" "$$5/ffi.so" && install -D -m 755 "$$3" "$$5/bit.so"' _ "$(B)/tam-moon" "$(modules)/ffi.so" "$(modules)/bit.so" "$(DESTDIR)$(PREFIX)" "$(DESTDIR)$(LUA_CMODDIR)"
 
 uninstall:
 	+@$(RUN_SESSION) "tam-moon: uninstall" $(MAKE) --no-print-directory _uninstall
 
 _uninstall:
-	@$(RUN_STAGE) "Uninstall" rm -f $(DESTDIR)$(PREFIX)/bin/tam-moon
+	@$(RUN_STAGE) "Uninstall" rm -f "$(DESTDIR)$(PREFIX)/bin/tam-moon" "$(DESTDIR)$(LUA_CMODDIR)/ffi.so" "$(DESTDIR)$(LUA_CMODDIR)/bit.so"
 
 clean:
 	+@$(RUN_SESSION) "tam-moon: clean" $(MAKE) --no-print-directory _clean

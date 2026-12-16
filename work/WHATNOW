@@ -3,7 +3,7 @@ WHATNOW
 What tam-moon is doing now and what comes next. Read this first; revise
 it at the end of every session (work/README-work).
 
-Updated: 2026-12-16, with W26
+Updated: 2026-12-16, with W27
 
 
 STATE
@@ -13,9 +13,22 @@ STATE
   and bit, matching FFI tests and tools/compare-script (see README).
   The original LuaJIT pilot is historical evidence only.
 
-  Version 0.6.1 on dev. PH01 to PH06 are done, and PH07 step 20 is
-  done. arch/jit.md and arch/ffi.md describe the runtime, and W5 to
-  W26 record how it came about.
+  Version 0.6.2 on dev. PH01 to PH06 are done, and PH07 steps 20 and
+  21 are done. arch/jit.md and arch/ffi.md describe the runtime, and
+  W5 to W27 record how it came about.
+
+  P10 step 21 (W27) replaced the Python tools/compare-script helper
+  with a Lua 5.5 + FFI implementation, removing the last Python
+  dependency from the build and test suite. Expanded
+  tests/tools/compare-script.sh with deterministic checks for both
+  recommendations, noisy results, alternating pair order, signals, and
+  output/exit mismatches without relying on machine speed. Updated
+  Makefile install/uninstall to manage bin/tam-moon and
+  lib/lua/5.5/{ffi,bit}.so with DESTDIR and LUA_CMODDIR support, added
+  tests/install/run.sh to make test to prove staged install, out-of-
+  checkout execution through both absolute interpreter paths (pure Lua,
+  native C module, FFI callbacks), plain Lua with tam-moon absent, and
+  owned-file-only uninstall, and documented the commands in README.
 
   P10 step 20 (W26) added tests/compat/run.sh, tests/compat/*.lua, and
   tests/compat/native_mod.c to make test and make sanitize, comparing
@@ -45,12 +58,7 @@ STATE
 
 NEXT
 
-  1. P10 step 21 (0.6.2). Build from a clean source tree without
-     LuaJIT or Python (replace Python comparison helper), stage
-     install/uninstall with DESTDIR including ffi.so and bit.so, and
-     prove the installed pair outside the checkout. See
-     plans/P10-runner-acceptance.md.
-  2. P10 step 22 (0.7.0). Repeat P06 timings on the exact step 21
+  1. P10 step 22 (0.7.0). Repeat P06 timings on the exact step 21
      build, confirm a repeatable real speedup on a quiet machine,
      write the acceptance review, and stop. P09 remains optional.
 

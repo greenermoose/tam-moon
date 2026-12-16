@@ -1,56 +1,351 @@
-#!/usr/bin/env python3
-"""Time a repeatable Lua script, including process startup."""
-import os
-from pathlib import Path
-from statistics import median
-import subprocess
-import sys
-from time import perf_counter_ns
+#!/usr/bin/env lua
+-- Time a repeatable Lua 5.5 script under stock lua and tam-moon,
+-- including process startup.
 
+local load_opt = ...
+local is_lib = (type(load_opt) == "table" and load_opt.lib == true)
 
-def main(args):
-    if not args or not Path(args[0]).is_file():
-        sys.exit("usage: tools/compare-script SCRIPT [ARG ...]")
-    build = Path(__file__).resolve().parents[1] / "build"
-    runners = {"lua": os.getenv("LUA", "lua"),
-               "tam-moon": os.getenv("TAM_MOON", str(build / "tam-moon"))}
-    # Scope the checkout modules to the comparison and retain user paths.
-    cpath = os.getenv("LUA_CPATH_5_5", os.getenv("LUA_CPATH", ";"))
-    os.environ["LUA_CPATH_5_5"] = f"{build}/lua55/?.so;{cpath}"
-    for exe in runners.values():
-        subprocess.run([exe, "-e", 'assert(_VERSION == "Lua 5.5")'], check=True)
+local src = debug.getinfo(1, "S").source
+local self_path = (src and src:match("^@(.+)$")) or (arg and arg[0]) or "tools/compare-script"
+local script_dir = self_path:match("^(.*)/[^/]+$") or "."
+local fallback_root = script_dir .. "/.."
+package.cpath = fallback_root .. "/build/lua55/?.so;" .. package.cpath
 
-    # Alternate order to share cache warmup and drift between runners.
-    samples = {name: [] for name in runners}
-    reference = None
-    for i in range(6):
-        for name in (reversed(runners) if i % 2 else runners):
-            start = perf_counter_ns()
-            run = subprocess.run([runners[name], "--", *args],
-                                 stdin=subprocess.DEVNULL, capture_output=True)
-            elapsed = perf_counter_ns() - start
-            if run.returncode:
-                sys.stderr.buffer.write(run.stderr)
-                sys.exit(f"{name} exited with {run.returncode} on pair {i + 1}")
-            output = run.stdout, run.stderr
-            if reference is None:
-                reference = output
-            if output != reference:
-                stream = "stdout" if run.stdout != reference[0] else "stderr"
-                sys.exit(f"{name} {stream} differs from first lua run on pair {i + 1}")
-            samples[name].append(elapsed)
+local ffi = require("ffi")
 
-    times = {name: median(values) for name, values in samples.items()}
-    for name, ns in times.items():
-        print(f"{name} median {ns / 1e6:.3f} ms")
-    wins = sum(m < l for m, l in zip(samples["tam-moon"], samples["lua"]))
-    print(f"tam-moon faster in {wins}/6 pairs")
-    use_moon = wins >= 5 and times["tam-moon"] < times["lua"]
-    print("recommend", "tam-moon" if use_moon else "lua")
+ffi.cdef[[
+typedef int pid_t;
+typedef long ssize_t;
+typedef unsigned long nfds_t;
+struct timespec {
+    long tv_sec;
+    long tv_nsec;
+};
+struct pollfd {
+    int fd;
+    short events;
+    short revents;
+};
+int clock_gettime(int clk_id, struct timespec *tp);
+int pipe(int pipefd[2]);
+int poll(struct pollfd *fds, nfds_t nfds, int timeout);
+int open(const char *pathname, int flags, unsigned int mode);
+int dup2(int oldfd, int newfd);
+ssize_t read(int fd, void *buf, size_t count);
+ssize_t write(int fd, const void *buf, size_t count);
+int close(int fd);
+pid_t fork(void);
+int execvp(const char *file, char *const argv[]);
+pid_t waitpid(pid_t pid, int *wstatus, int options);
+void _exit(int status);
+int setenv(const char *name, const char *value, int overwrite);
+char *realpath(const char *path, char *resolved_path);
+]]
 
+local C = ffi.C
+local CLOCK_MONOTONIC = 1
+local O_RDONLY = 0
+local O_DIRECTORY = 65536
+local POLLIN = 1
+local EINTR = 4
 
-if __name__ == "__main__":
-    try:
-        main(sys.argv[1:])
-    except (OSError, subprocess.CalledProcessError) as error:
-        sys.exit(str(error))
+local function monotonic_ns()
+    local ts = ffi.new("struct timespec")
+    if C.clock_gettime(CLOCK_MONOTONIC, ts) ~= 0 then
+        error("clock_gettime failed")
+    end
+    return ts.tv_sec * 1000000000 + ts.tv_nsec
+end
+
+local function is_regular_file(path)
+    local dirfd = C.open(path, O_RDONLY | O_DIRECTORY, 0)
+    if dirfd >= 0 then
+        C.close(dirfd)
+        return false
+    end
+    local f = io.open(path, "rb")
+    if not f then
+        return false
+    end
+    f:close()
+    return true
+end
+
+local function resolve_build_dir()
+    local buf = ffi.new("char[4096]")
+    local resolved = C.realpath(self_path, buf)
+    if resolved ~= nil then
+        local abs = ffi.string(resolved)
+        local root = abs:match("^(.*)/[^/]+/[^/]+$")
+        if root then
+            return root .. "/build"
+        end
+    end
+    return fallback_root .. "/build"
+end
+
+local function run_cmd(cmd, child_cpath)
+    io.stdout:flush()
+    io.stderr:flush()
+
+    local out_p = ffi.new("int[2]")
+    local err_p = ffi.new("int[2]")
+    if C.pipe(out_p) ~= 0 then
+        return nil, "pipe failed for stdout"
+    end
+    if C.pipe(err_p) ~= 0 then
+        C.close(out_p[0])
+        C.close(out_p[1])
+        return nil, "pipe failed for stderr"
+    end
+
+    local t0 = monotonic_ns()
+    local pid = C.fork()
+    if pid < 0 then
+        C.close(out_p[0])
+        C.close(out_p[1])
+        C.close(err_p[0])
+        C.close(err_p[1])
+        return nil, "fork failed"
+    end
+
+    if pid == 0 then
+        local devnull = C.open("/dev/null", O_RDONLY, 0)
+        if devnull >= 0 then
+            C.dup2(devnull, 0)
+            C.close(devnull)
+        end
+        C.dup2(out_p[1], 1)
+        C.dup2(err_p[1], 2)
+        C.close(out_p[0])
+        C.close(out_p[1])
+        C.close(err_p[0])
+        C.close(err_p[1])
+
+        if child_cpath then
+            C.setenv("LUA_CPATH_5_5", child_cpath, 1)
+        end
+
+        local argv = ffi.new("char *[?]", #cmd + 1)
+        for i = 1, #cmd do
+            argv[i - 1] = ffi.cast("char *", cmd[i])
+        end
+        argv[#cmd] = nil
+        C.execvp(cmd[1], argv)
+        local msg = string.format("compare-script: failed to exec '%s'\n", cmd[1])
+        C.write(2, msg, #msg)
+        C._exit(127)
+    end
+
+    C.close(out_p[1])
+    C.close(err_p[1])
+
+    local fds = ffi.new("struct pollfd[2]")
+    fds[0].fd = out_p[0]
+    fds[0].events = POLLIN
+    fds[1].fd = err_p[0]
+    fds[1].events = POLLIN
+
+    local chunks = { [0] = {}, [1] = {} }
+    local buf = ffi.new("char[4096]")
+    local open_count = 2
+
+    while open_count > 0 do
+        local ready = C.poll(fds, 2, -1)
+        if ready < 0 then
+            if ffi.errno() ~= EINTR then
+                break
+            end
+        else
+            for idx = 0, 1 do
+                if fds[idx].fd >= 0 and fds[idx].revents ~= 0 then
+                    local n = C.read(fds[idx].fd, buf, 4096)
+                    if n > 0 then
+                        local t = chunks[idx]
+                        t[#t + 1] = ffi.string(buf, n)
+                    elseif n == 0 or ffi.errno() ~= EINTR then
+                        C.close(fds[idx].fd)
+                        fds[idx].fd = -1
+                        open_count = open_count - 1
+                    end
+                end
+            end
+        end
+    end
+
+    for idx = 0, 1 do
+        if fds[idx].fd >= 0 then
+            C.close(fds[idx].fd)
+        end
+    end
+
+    local wstatus = ffi.new("int[1]")
+    local waited
+    repeat
+        waited = C.waitpid(pid, wstatus, 0)
+    until waited >= 0 or ffi.errno() ~= EINTR
+    local t1 = monotonic_ns()
+
+    if waited < 0 then
+        return nil, "waitpid failed"
+    end
+
+    local st = wstatus[0]
+    local rc
+    if (st & 0x7f) == 0 then
+        rc = (st >> 8) & 0xff
+    else
+        rc = -(st & 0x7f)
+    end
+
+    return {
+        returncode = rc,
+        stdout = table.concat(chunks[0]),
+        stderr = table.concat(chunks[1]),
+        elapsed_ns = t1 - t0,
+    }
+end
+
+local M = {}
+
+function M.median(values)
+    local sorted = {}
+    for i = 1, #values do
+        sorted[i] = values[i]
+    end
+    table.sort(sorted)
+    local n = #sorted
+    if n % 2 == 1 then
+        return sorted[(n + 1) // 2] + 0.0
+    end
+    return (sorted[n // 2] + sorted[n // 2 + 1]) / 2.0
+end
+
+function M.summarize(samples_lua, samples_moon)
+    local med_lua = M.median(samples_lua)
+    local med_moon = M.median(samples_moon)
+    local wins = 0
+    local pairs_count = #samples_lua
+    for i = 1, pairs_count do
+        if samples_moon[i] < samples_lua[i] then
+            wins = wins + 1
+        end
+    end
+    local use_moon = (wins >= 5) and (med_moon < med_lua)
+    return {
+        lua_median_ns = med_lua,
+        moon_median_ns = med_moon,
+        wins = wins,
+        pairs = pairs_count,
+        recommend = use_moon and "tam-moon" or "lua",
+    }
+end
+
+function M.format_summary(summary)
+    return string.format(
+        "lua median %.3f ms\ntam-moon median %.3f ms\ntam-moon faster in %d/%d pairs\nrecommend %s\n",
+        summary.lua_median_ns / 1e6,
+        summary.moon_median_ns / 1e6,
+        summary.wins,
+        summary.pairs,
+        summary.recommend
+    )
+end
+
+function M.compare(runners, script_args, run_fn)
+    local samples = { lua = {}, ["tam-moon"] = {} }
+    local reference = nil
+
+    -- Alternate order to share cache warmup and drift between runners.
+    for pair = 1, 6 do
+        local order = (pair % 2 == 1) and { "lua", "tam-moon" } or { "tam-moon", "lua" }
+        for _, name in ipairs(order) do
+            local cmd = { runners[name], "--" }
+            for i = 1, #script_args do
+                cmd[#cmd + 1] = script_args[i]
+            end
+            local res, err = run_fn(name, cmd, pair)
+            if not res then
+                return nil, err or (name .. " failed on pair " .. pair), nil
+            end
+            if res.returncode ~= 0 then
+                return nil,
+                    string.format("%s exited with %d on pair %d", name, res.returncode, pair),
+                    res.stderr
+            end
+            if reference == nil then
+                reference = { stdout = res.stdout, stderr = res.stderr }
+            elseif res.stdout ~= reference.stdout then
+                return nil,
+                    string.format("%s stdout differs from first lua run on pair %d", name, pair),
+                    nil
+            elseif res.stderr ~= reference.stderr then
+                return nil,
+                    string.format("%s stderr differs from first lua run on pair %d", name, pair),
+                    nil
+            end
+            local s = samples[name]
+            s[#s + 1] = res.elapsed_ns
+        end
+    end
+
+    return M.summarize(samples.lua, samples["tam-moon"])
+end
+
+M.run_cmd = run_cmd
+
+if is_lib then
+    return M
+end
+
+local function die(msg)
+    io.stderr:write(msg .. "\n")
+    os.exit(1)
+end
+
+local function main(cli_args)
+    if #cli_args < 1 or not is_regular_file(cli_args[1]) then
+        die("usage: tools/compare-script SCRIPT [ARG ...]")
+    end
+
+    local build = resolve_build_dir()
+    local runners = {
+        lua = os.getenv("LUA") or "lua",
+        ["tam-moon"] = os.getenv("TAM_MOON") or (build .. "/tam-moon"),
+    }
+
+    -- Scope the checkout modules to the comparison and retain user paths.
+    local cpath = os.getenv("LUA_CPATH_5_5") or os.getenv("LUA_CPATH") or ";"
+    local child_cpath = build .. "/lua55/?.so;" .. cpath
+
+    for _, name in ipairs({ "lua", "tam-moon" }) do
+        local res, err = run_cmd({ runners[name], "-e", 'assert(_VERSION == "Lua 5.5")' }, child_cpath)
+        if not res then
+            die(err)
+        end
+        if res.returncode ~= 0 then
+            if res.stderr and #res.stderr > 0 then
+                io.stderr:write(res.stderr)
+            end
+            die(string.format("%s failed Lua 5.5 check (exit %d)", name, res.returncode))
+        end
+    end
+
+    local summary, err, child_stderr = M.compare(runners, cli_args, function(_, cmd)
+        return run_cmd(cmd, child_cpath)
+    end)
+    if not summary then
+        if child_stderr and #child_stderr > 0 then
+            io.stderr:write(child_stderr)
+        end
+        die(err)
+    end
+
+    io.stdout:write(M.format_summary(summary))
+end
+
+local cli_args = {}
+for i = 1, #arg do
+    cli_args[i] = arg[i]
+end
+main(cli_args)

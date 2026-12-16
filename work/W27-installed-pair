@@ -1,0 +1,59 @@
+W27 INSTALLED PAIR AND PYTHON-FREE BUILD (P10 STEP 21)
+
+Date: 2026-12-16
+AI harness: Antigravity 1.5.32
+AI model: gemini-4-neon
+
+GUIDANCE
+
+  Fred: "/plan Do the next work slice of tam-moon" (plan approved)
+
+DONE
+
+  - Replaced tools/compare-script (Python 3) with a Lua 5.5 + FFI
+    implementation using CLOCK_MONOTONIC, pipe/poll concurrent capture
+    of stdout and stderr, /dev/null stdin, and exact 6-pair alternating
+    comparison and recommendation rules. Exported summarize/compare for
+    deterministic library testing when loaded with { lib = true }.
+  - Expanded tests/tools/compare-script.sh with real-runner checks
+    (spaces/flags, /dev/null stdin, ffi+bit, binary/NUL mismatch,
+    stdout/stderr/exit mismatches, signal termination, usage/directory/
+    missing-file/non-5.5 runner errors) plus machine-speed-independent
+    checks for recommend tam-moon (6/6 and 5/6 wins), recommend lua
+    (0/6 wins, noisy 4/6 wins with lower median, noisy 5/6 wins with
+    higher median, exact tie), alternating pair order, and early stop
+    on late mismatches or signals.
+  - Updated Makefile with LUA_CMODDIR ?= $(PREFIX)/lib/lua/5.5 so make
+    install and make uninstall (with DESTDIR support) manage exactly
+    three owned files: bin/tam-moon, lib/lua/5.5/ffi.so, and
+    lib/lua/5.5/bit.so. Wired tests/install/run.sh into make test.
+  - Added tests/install/run.sh: stages install with DESTDIR into a
+    temporary prefix pre-populated with sentinel files (bin/lua,
+    other_pkg.so, other_pkg.lua), runs installed pure Lua, native C
+    module (native_mod.so), and FFI callback (testlib.so) scripts from
+    outside the checkout with no build paths through both absolute
+    interpreter paths by changing only RUNNER, verifies plain Lua still
+    passes with bin/tam-moon removed, and verifies make uninstall
+    removes only the three owned files and is idempotent.
+  - Verified clean-tree make and make test with python, python3, and
+    luajit blocked on PATH.
+  - Updated README (install layout, module discovery, exact out-of-
+    checkout commands, removed Python 3 requirement), arch/dependencies.md,
+    VERSION (0.6.2), ROADMAP.md, plans/P10-runner-acceptance.md, and
+    work/WHATNOW.
+
+FAILED
+
+  - Initial tests/tools/compare-script.sh lib-mode load via stdin
+    resolved arg[0] to "-", causing package.cpath to miss build/lua55;
+    fixed tools/compare-script to derive its own path from
+    debug.getinfo(1, "S").source before falling back to arg[0].
+  - Initial tests/install/run.sh called native_mod.make_counter and
+    native_mod.new_box with wrong arities; updated to match
+    tests/compat/native_mod.c.
+
+HANDOFF
+
+  P10 step 21 is done (0.6.2). Next is P10 step 22 (0.7.0): repeat P06
+  timings on this exact build, confirm a repeatable real speedup on a
+  quiet machine, write the acceptance review, and stop.

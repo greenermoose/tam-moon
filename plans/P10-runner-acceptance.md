@@ -1,7 +1,7 @@
 # P10 — Run the same Lua 5.5 script with either interpreter
 
-**Status** — In progress, PH07. Current version 0.6.1 (step 20 done;
-steps 21 and 22 remaining). Begin after the
+**Status** — In progress, PH07. Current version 0.6.2 (steps 20 and 21 done;
+step 22 remaining). Begin after the
 [P06 pilot](P06-migration-pilot.md). This is the last required phase.
 
 **Goal** — A caller can substitute tam-moon for stock Lua 5.5 without
@@ -37,7 +37,7 @@ affected command would be faster under plain Lua.
    A missing module, unexplained skip or open compatibility bug blocks
    acceptance. A LuaJIT-only source needs a one-time Lua 5.5 port.
 
-## Step 21 — Prove the installed pair (0.6.2)
+## Step 21 — Prove the installed pair (0.6.2) — Done (2026-12-16, W27)
 
 - Build from a clean source tree without LuaJIT or Python. Replace the
   Python comparison helper with a Lua 5.5 or native tool. Preserve its

@@ -28,7 +28,29 @@ BUILDING
   make uninstall       remove what make install installed
   make clean           remove build output
 
-  Build with a C compiler and make. Tests need Lua 5.5 and Python 3.
+  Build with a C compiler and make. Tests need Lua 5.5.
+
+
+INSTALLING
+
+  make install PREFIX="$HOME/.local"
+  make uninstall PREFIX="$HOME/.local"
+
+  DESTDIR is supported for staged installs. make install places three
+  owned files:
+
+    $PREFIX/bin/tam-moon
+    $PREFIX/lib/lua/5.5/ffi.so
+    $PREFIX/lib/lua/5.5/bit.so
+
+  Override the module directory with LUA_CMODDIR if needed. make
+  uninstall removes only those three files and leaves the system lua
+  executable and other packages' modules intact.
+
+  Under PREFIX=/usr or PREFIX=/usr/local, stock /usr/bin/lua finds
+  ffi.so and bit.so automatically. Under $HOME/.local or a custom
+  prefix, set LUA_CPATH_5_5="$PREFIX/lib/lua/5.5/?.so;;" (the trailing
+  ";;" keeps the system search paths).
 
 
 RUNNING
@@ -37,8 +59,22 @@ RUNNING
   tam-moon script.lua
 
   tam-moon bundles ffi and bit. For scripts using those modules, make
-  builds the same libraries for stock Lua. From the repository root
-  set the search path for that command only.
+  builds the same libraries for stock Lua. From outside the checkout
+  after make install, run the same script through either absolute
+  interpreter path with identical module configuration by changing
+  only RUNNER:
+
+    PREFIX="$HOME/.local"
+    export LUA_CPATH_5_5="$PREFIX/lib/lua/5.5/?.so;;"
+
+    RUNNER=/usr/bin/lua
+    "$RUNNER" /path/to/script.lua
+
+    RUNNER="$PREFIX/bin/tam-moon"
+    "$RUNNER" /path/to/script.lua
+
+  From the repository root before installing, set the search path for
+  that command only:
 
     LUA_CPATH_5_5="$PWD/build/lua55/?.so;;" lua script.lua
 
