@@ -3,7 +3,6 @@
 set -eu
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-export LUA_CPATH_5_5="$PWD/build/lua55/?.so;;"
 script="$tmp/a file.lua"
 cat > "$script" <<'LUA'
 assert(arg[1] == "two words" and arg[2] == "-v")
@@ -19,7 +18,7 @@ reject() {
     if tools/compare-script "$script" > "$tmp/result" 2> "$tmp/error"; then
         exit 1
     fi
-    grep -F "$2" "$tmp/error"
+    grep -qF "$2" "$tmp/error"
     test ! -s "$tmp/result"
 }
 reject 'print(jit ~= nil)' 'stdout differs'

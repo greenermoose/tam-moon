@@ -20,15 +20,15 @@ ffi and bit implementations (arch/ffi.md).
 
 BUILDING
 
-  make                 build build/tam-moon
+  make                 build build/tam-moon and Lua 5.5 modules
   make test            run the tests
   make sanitize        run the tests with assertions and sanitizers
-  make bench           compare benchmark timings
+  make bench           compare tam-moon and plain Lua 5.5
   make install         install under PREFIX (default $HOME/.local)
   make uninstall       remove what make install installed
   make clean           remove build output
 
-  Build with a C compiler and make. Use stock Lua 5.5 as the reference.
+  Build with a C compiler and make. Tests need Lua 5.5 and Python 3.
 
 
 RUNNING
@@ -36,13 +36,14 @@ RUNNING
   lua script.lua
   tam-moon script.lua
 
-  tam-moon bundles ffi and bit. To provide them to stock Lua in this
-  checkout, run these from the repository root in your test shell.
+  tam-moon bundles ffi and bit. For scripts using those modules, make
+  builds the same libraries for stock Lua. From the repository root
+  set the search path for that command only.
 
-    make -f tools/lua-modules.mk
-    export LUA_CPATH_5_5="$PWD/build/lua55/?.so;;"
+    LUA_CPATH_5_5="$PWD/build/lua55/?.so;;" lua script.lua
 
-  For a repeatable command with no stdin, use Python 3 to compare it.
+  For repeatable commands with no stdin, the comparison tool sets
+  that path for both runners. Run make first.
 
     tools/compare-script tests/programs/bit-fastcall.lua
 

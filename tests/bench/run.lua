@@ -4,12 +4,20 @@ local RUNS = tonumber(os.getenv("RUNS") or "") or 5
 local dir = arg[0]:match("^(.*)/") or "."
 local names, seen, times = {}, {}, {}
 
+local results = {}
 for r, runtime in ipairs(arg) do
   times[r] = {}
-  for _ = 1, RUNS do
+  for trial = 1, RUNS do
     local p = assert(io.popen(("%s %s/bench.lua"):format(runtime, dir)))
+    local count = 0
     for line in p:lines() do
-      local name, sec = line:match("^(%S+) (%S+)")
+      local name, sec, value = line:match("^(%S+) (%S+) (.+)$")
+      assert(name and tonumber(sec), "bad benchmark output: " .. line)
+      count = count + 1
+      if r == 1 and trial == 1 then
+        results[name] = value
+      end
+      assert(results[name] == value, runtime .. " differs on " .. name)
       if not times[r][name] then
         times[r][name] = {}
         if not seen[name] then
@@ -19,6 +27,7 @@ for r, runtime in ipairs(arg) do
       end
       table.insert(times[r][name], tonumber(sec))
     end
+    assert(count > 0 and count == #names, "missing benchmark result")
     if not p:close() then io.stderr:write(runtime, " failed\n") os.exit(1) end
   end
 end

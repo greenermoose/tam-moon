@@ -1,11 +1,13 @@
 # P06: Migration pilot (PH06)
 
 - **Status:** in progress
-- **Goal:** give Fred what he needs to decide whether Tamlinux scripts
-  move from LuaJIT to tam-moon.
+- **Goal:** retire LuaJIT dependencies and select a runner for each
+  Lua 5.5 script without changing the script when switching runners.
 
-Read `plans/P07-working-rules.md` first. Nothing outside this repository is
-changed. Scripts are ported in scratch copies only.
+Fred clarified this on 2026-12-16. Step 12 records the earlier experiment.
+Its separate sources and LuaJIT timings cannot decide which runner to use.
+Step 13 identifies one-time porting work for legacy scripts. Keep the
+pilot in scratch copies and leave the owning repositories alone.
 
 ## What differs between LuaJIT and Lua 5.5
 
@@ -173,35 +175,25 @@ pass, and `VERSION` is 0.5.3. `make bench` is not needed.
 
 Status: not started.
 
-`reviews/R10-migration.md`, at most two pages, for Fred:
+Write `reviews/R10-migration.md` for Fred. For each step 12 command,
+record the input, dependency revisions and any one-time changes needed
+to run under Lua 5.5. Use a single Lua 5.5 source tree including SHA-256.
+Provide ffi and bit to plain lua as described in README.
 
-- the times, in one table, and what a person would notice;
-- what worked without changes and what needed edits;
-- the size of the whole job, from step 13;
-- risks, and what is still missing, with the differences no tool finds;
-- whether PH07 is still the right next phase: FFI is 5 to 9% of the corpus
-  build (R7, R8), and the rest of the gap is in calls, strings and memory;
-- anything slower under tam-moon than under LuaJIT, stated first.
-
-Do not recommend a date, and do not start the migration.
-
-**Then stop. Claude reviews, and Fred decides.**
+- Run the script's own tests under both runners. Compare exit status,
+  stdout, stderr and generated files. Report any mismatch or missing
+  dependency as a blocker to selection.
+- Time identical commands in alternating order on a quiet machine.
+  Include startup. Use tools/compare-script for repeatable commands.
+  For corpus builds, start with equivalent fresh cache and output
+  directories each time. Compare timer reports apart from elapsed times.
+- Record both medians and the faster correct runner per script. Keep
+  lua where there is no repeatable gain. Do not time live launches.
+- Summarize the remaining LuaJIT dependencies from step 13. Identify
+  which workloads would benefit from PH07 based on profiles.
 
 ## Acceptance
 
-- The ported scripts behave the same as under LuaJIT.
-- Times for plain Lua, LuaJIT and tam-moon are recorded.
-
-## Dependencies
-
-None added.
-
-## Risks
-
-- A habit the table misses. Compiling every file and comparing the output
-  of the ported scripts find some of these, not all.
-
-## Open points
-
-- Whether to move every Tamlinux script from LuaJIT to tam-moon. Fred
-  decides after the pilot.
+Each command has shared source, matching results and timings under
+stock Lua 5.5 and tam-moon, or an explicit blocker. No runner-specific
+edits, deployment changes or LuaJIT dependency are part of the solution.

@@ -10,7 +10,6 @@
 -- Lua 5.5 with the ffi module. Measures script run time
 -- only, excluding human approval and interactive wait time.
 
-local bit = require("bit")
 local ffi = require("ffi")
 
 ffi.cdef[[
@@ -62,7 +61,7 @@ local function sanitize_field(s)
 end
 
 local function append_line(path, line)
-    local flags = bit.bor(O_WRONLY, O_CREAT, O_APPEND)
+    local flags = O_WRONLY | O_CREAT | O_APPEND
     local fd = C.open(path, flags, MODE_0600)
     if fd < 0 then
         return false
@@ -130,9 +129,9 @@ local function exec_cmd(cmd, child_env)
     end
 
     local status = wstatus[0]
-    local sig = bit.band(status, 0x7f)
+    local sig = status & 0x7f
     if sig == 0 then
-        return bit.band(bit.rshift(status, 8), 0xff)
+        return (status >> 8) & 0xff
     end
     return 128 + sig
 end

@@ -3,7 +3,7 @@ W24 ONE LUA 5.5 SCRIPT, TWO RUNNERS
 Date: 2026-12-16
 AI harness: Codex CLI 0.178.0
 AI model: gpt-6.3-astra
-Commits: this record accompanies the changes
+Commits: f8f8288
 
 GUIDANCE
 
@@ -23,9 +23,18 @@ DONE
     cases with three compiler modes. All matched.
   - Tested the comparison tool with equal output, different output and
     failed commands. The bit test favored tam-moon in six pairs.
+  - Retired LuaJIT from the timer, tests and benchmarks. Make uses
+    stock Lua for timing. Each benchmark checks its result.
+  - collect-cdefs on tests/ffi wrote 11 identical files. Its medians
+    over six pairs were 28 ms with lua and 23 ms with tam-moon.
+    make-timer.lua wait true showed no consistent gain. Keep lua.
+  - make test compared 512 programs with no differences and one
+    existing skip. make sanitize, make bench and idol-check passed.
 
 FAILED
 
+  - Exporting the timer module path to child processes broke the
+    official suite. Setting package.cpath inside the timer fixed it.
   - The old pilot measured LuaJIT and different source variants. It
     cannot select a runner for a shared script.
 

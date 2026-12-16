@@ -3,7 +3,7 @@
 #   make              build build/tam-moon
 #   make test         run the tests
 #   make sanitize     run the tests with internal checks and sanitizers
-#   make bench        compare with plain Lua and LuaJIT
+#   make bench        compare with Lua 5.5
 #   make install      install under PREFIX
 #   make uninstall    remove what make install installed
 #   make clean        remove build output
@@ -12,13 +12,15 @@ VERSION := $(shell cat VERSION)
 PREFIX ?= $(HOME)/.local
 DESTDIR ?=
 CC ?= cc
-LUAJIT ?= luajit
+LUA ?= lua
 TIMING ?= 1
 export TIMING
 
-# The timer needs LuaJIT. Without it, stages run with no report.
-HAVE_LUAJIT := $(shell command -v $(LUAJIT) 2>/dev/null)
-MAKE_TIMER := $(if $(HAVE_LUAJIT),$(LUAJIT) $(CURDIR)/tools/make-timer.lua,)
+# Build the stock Lua modules before starting a timed session.
+# Cleaning and uninstalling must also work without a previous build.
+LUA_ENV = env LUA_CPATH_5_5="$(CURDIR)/build/lua55/?.so;;"
+HAVE_LUA := $(shell command -v $(LUA) 2>/dev/null)
+MAKE_TIMER = $(if $(HAVE_LUA),$(LUA) -e 'package.cpath="$(CURDIR)/build/lua55/?.so;"..package.cpath' $(CURDIR)/tools/make-timer.lua,)
 RUN_SESSION = $(if $(MAKE_TIMER),$(MAKE_TIMER) session,sh -c 'shift; exec "$$@"' _)
 RUN_STAGE = $(if $(MAKE_TIMER),$(MAKE_TIMER) run,sh -c 'shift; exec "$$@"' _)
 
@@ -53,6 +55,10 @@ all:
 
 _all:
 	+@$(RUN_STAGE) "Build tam-moon" $(MAKE) --no-print-directory binary
+
+include tools/lua-modules.mk
+all test sanitize bench install: modules
+clean _clean uninstall _uninstall: MAKE_TIMER :=
 
 binary: $(B)/tam-moon
 
@@ -125,6 +131,7 @@ _test:
 	@$(RUN_STAGE) "FFI test library" $(MAKE) --no-print-directory $(B)/ffi/testlib.so
 	@$(RUN_STAGE) "FFI" env TMF_TESTLIB=$(CURDIR)/$(B)/ffi/testlib.so sh tests/ffi/run.sh $(B)/tam-moon
 	@$(RUN_STAGE) "Habits tool" $(B)/tam-moon tests/tools/habits.lua $(B)/tam-moon
+	@$(RUN_STAGE) "Script comparison" sh tests/tools/compare-script.sh
 	@$(RUN_STAGE) "Compare JIT modes" env SKIP=$(SLOW) sh tests/compare.sh $(B)/tam-moon tests/programs tests/luna
 
 # ltests.h turns on Lua's assertions and internal test library, and moves
@@ -161,7 +168,7 @@ bench:
 
 _bench:
 	+@$(RUN_STAGE) "Build tam-moon" $(MAKE) --no-print-directory binary
-	@$(RUN_STAGE) "Benchmarks" $(B)/tam-moon tests/bench/run.lua $(B)/tam-moon lua5.5 $(LUAJIT)
+	@$(RUN_STAGE) "Benchmarks" $(LUA_ENV) $(B)/tam-moon tests/bench/run.lua $(B)/tam-moon $(LUA)
 
 install:
 	+@$(RUN_SESSION) "tam-moon: install" $(MAKE) --no-print-directory _install

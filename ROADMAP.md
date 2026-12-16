@@ -1,7 +1,8 @@
 # tam-moon roadmap
 
-`tam-moon` is Lua 5.5 with a just-in-time compiler, so that Tamlinux
-scripts use one Lua version and run faster than under plain `lua`.
+Write one Lua 5.5 script and run it unchanged under stock `lua` or
+`tam-moon`. Retire LuaJIT dependencies. Choose the faster correct
+runner for each script on representative workloads.
 
 - **Current version:** `0.5.3` (branch `dev`)
 - **Progress:** 5 of 7 phases done.
@@ -17,10 +18,13 @@ scripts use one Lua version and run faster than under plain `lua`.
 | **PH03** | 0.3.0 | Complete the baseline JIT | [P03-baseline-jit.md](plans/P03-baseline-jit.md) | Done (2026-12-15) |
 | **PH04** | 0.4.0 | FFI library and `bit` module | [P04-ffi.md](plans/P04-ffi.md) | Done (2026-12-15) |
 | **PH05** | 0.5.0 | Speed up what real scripts need | [P05-fast-paths.md](plans/P05-fast-paths.md) | Done (2026-12-16) |
-| **PH06** | 0.6.0 | Run two real scripts and compare with LuaJIT | [P06-migration-pilot.md](plans/P06-migration-pilot.md) | In progress |
+| **PH06** | 0.6.0 | Compare unchanged Lua 5.5 scripts with both runners | [P06-migration-pilot.md](plans/P06-migration-pilot.md) | In progress |
 | **PH07** | 0.7.0 | Make C calls and cdata access fast | [P09-ffi-speed.md](plans/P09-ffi-speed.md) | Planned |
 
 ## Decided
+
+- 2026-12-16: Port old LuaJIT code once to Lua 5.5. Choose runners
+  outside the script. See [principles](arch/principles.md).
 
 - 2026-12-15: Standardize on Lua 5.5 and build our own JIT for it.
 - 2026-12-15: Start from the official Lua source, not from LuaJIT.
@@ -72,13 +76,13 @@ scripts use one Lua version and run faster than under plain `lua`.
 | **0.5.0** | What profiles of real scripts call for | Done (2026-12-16) |
 | **0.5.1** | Fixes made to Lua after 5.5.1 ([B1](bugs/B1-lua-551-fixes.md)) | Done (2026-12-16) |
 
-### Phase PH06: Migration pilot (0.6.0) — [P06-migration-pilot.md](plans/P06-migration-pilot.md)
+### Phase PH06: Lua 5.5 runner comparison (0.6.0) — [P06-migration-pilot.md](plans/P06-migration-pilot.md)
 
 | Version | Milestone | Status |
 | --- | --- | --- |
 | **0.5.2** | The pilot: scripts ported and timed ([R7](reviews/R7-pilot.md)) | Done (2026-12-16) |
 | **0.5.3** | How much needs changing in all the scripts ([R9](reviews/R9-habits.md)) | Done (2026-12-16) |
-| **0.6.0** | The migration report, for Fred to decide on | Planned |
+| **0.6.0** | Report correctness and speed per script | Planned |
 
 ### Phase PH07: FFI speed (0.7.0) — [P09-ffi-speed.md](plans/P09-ffi-speed.md)
 

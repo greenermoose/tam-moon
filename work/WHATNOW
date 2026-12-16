@@ -3,32 +3,22 @@ WHATNOW
 What tam-moon is doing now and what comes next. Read this first; revise
 it at the end of every session (work/README-work).
 
-Updated: 2026-12-16, with W23
+Updated: 2026-12-16, with W24
 
 
 STATE
+
+  Tamlinux is retiring LuaJIT. Write one Lua 5.5 script and select
+  lua or tam-moon in the caller. W24 added stock Lua modules for ffi
+  and bit, matching FFI tests and tools/compare-script (see README).
+  The original LuaJIT pilot is historical evidence only.
 
   Version 0.5.3 on dev. PH01 to PH05 are done: the compiler, the ffi
   and bit modules, and the bit shortcuts. arch/jit.md and arch/ffi.md
   describe them, and the records W5 to W19 say how they came about.
 
-  P06 step 12 (the pilot, W21, reviews/R7-pilot.md) is done. Only
-  build-index.lua needed a port edit (one const for-variable at line
-  300); lint-corpus.lua, assemble-corpus.lua and make-timer.lua ran
-  unchanged and matched LuaJIT byte-for-byte. With Lua 5.5 bitwise
-  operators in SHA-256, cold assemble-corpus.lua drops from 22.969s
-  to 10.667s (LuaJIT 5.384s) and cold build-index.lua from 19.253s
-  to 8.654s (LuaJIT 4.377s); lint-corpus.lua is 5.793s vs 3.732s;
-  make-timer.lua matches LuaJIT. In a perf profile of the operator
-  corpus build, FFI work (tmf_* and what they call) is 9.40% of user
-  cycles (~4.3% FFI overhead, ~5.1% libpcre2/libc).
-
-  Review R6 (W20) accepts steps 10 and 11 of P05. 0.5.1 took the fixes
-  the Lua authors made after 5.5.1 (bugs/B1); UPSTREAM.md lists them
-  and seven smaller commits not taken.
-
-  Review R8 (W22) repeated step 12 and accepts it. FFI is 5 to 9% of
-  that build. Ten rows were added to the table in P06.
+  See R7 and R8 for the original P06 pilot. Its separate versions of
+  SHA-256 are historical. Use one implementation in step 14.
 
   P06 step 13 (W23, reviews/R9-habits.md) is done. tools/find-51-habits
   scanned 403 Lua files across 13 archived repositories: 389 compile,
@@ -41,10 +31,10 @@ STATE
 
 NEXT
 
-  1. P06, step 14: the migration report, reviews/R10-migration.md (0.6.0).
-  2. P09, steps 15 to 19: FFI speed. Begin with the benchmarks.
-
-  The prompt for later steps is in plans/P08-prompts.md.
+  1. P06 step 14. Compare whole scripts with the same Lua 5.5 sources,
+     dependencies and inputs. Report both times and the runner choice
+     for each. Check generated files too.
+  2. P09. Prioritize FFI speed work using the shared-source profiles.
 
 
 BENCHMARKS

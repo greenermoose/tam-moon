@@ -1,4 +1,4 @@
--- The benchmarks. Runs under Lua 5.5, tam-moon and LuaJIT.
+-- The benchmarks. Runs under Lua 5.5 and tam-moon.
 -- Usage: bench.lua [name ...]   prints "name seconds" per benchmark.
 local tests = {}
 local function add(name, f) tests[#tests + 1] = { name, f } end
@@ -78,11 +78,7 @@ add("byte-scan", function()
 end)
 
 add("bits", function()
-  local ok, bit = pcall(require, "bit")
-  if not ok then
-    if bit:match("^module 'bit' not found:") then return nil end
-    error(bit, 0)
-  end
+  local bit = require("bit")
   local xor, ror, band = bit.bxor, bit.ror, bit.band
   local n = 0x12345678
   for i = 1, 2000000 do
