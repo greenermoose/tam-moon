@@ -45,7 +45,9 @@ IN THIS REPOSITORY
   PH05 / P05-fast-paths.md        Direct calls and registers
   PH06 / P06-migration-pilot.md   One Lua 5.5 source, time both runners
 
-  PH07 / P09-ffi-speed.md         C calls and cdata access
+  PH07 / P10-runner-acceptance.md Compatibility, install and real speedup
+
+  P09-ffi-speed.md                Optional if FFI limits a real task
 
   P07-working-rules.md            Rules for every implementation step
   P08-prompts.md                  What to tell the worker for each step

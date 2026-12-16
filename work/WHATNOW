@@ -34,7 +34,9 @@ NEXT
   1. P06 step 14. Compare whole scripts with the same Lua 5.5 sources,
      dependencies and inputs. Report both times and the runner choice
      for each. Check generated files too.
-  2. P09. Prioritize FFI speed work using the shared-source profiles.
+  2. P10 steps 20 to 22. Verify compatibility, staged installs and
+     repeatable gains on real work. Stop after the accepted build.
+     P09 is optional. See plans/P10-runner-acceptance.md.
 
 
 BENCHMARKS

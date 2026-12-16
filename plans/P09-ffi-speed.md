@@ -1,6 +1,6 @@
-# P09: FFI speed (PH07)
+# P09: Optional FFI speed work
 
-- **Status:** not started
+- **Status:** deferred. Steps 15–19 have no assigned versions. They do not block [P10](P10-runner-acceptance.md).
 - **Goal:** make C calls and cdata access faster on real Lua 5.5 scripts.
 
 Read `plans/P07-working-rules.md`, `arch/ffi.md`, `arch/jit.md` and "How to
@@ -19,7 +19,7 @@ Every step keeps these rules:
 - Each gain must be at least 5% on the benchmark that motivated it, or the
   change is removed.
 
-## Step 15: benchmarks (version 0.6.1)
+## Step 15: benchmarks
 
 Status: not started. No optimizing in this step.
 
@@ -29,7 +29,7 @@ tam-moon and plain Lua 5.5 with the shared modules. Compare each
 result before accepting any timing. Record the table in `work/WHATNOW`,
 and profile each with `perf`.
 
-## Step 16: a cheaper general path (version 0.6.2)
+## Step 16: a cheaper general path
 
 Status: not started. Only `src/ffi/`.
 
@@ -43,7 +43,7 @@ Status: not started. Only `src/ffi/`.
 
 This helps code that is not hot too, which is most of what scripts do.
 
-## Step 17: members and elements in compiled code (version 0.6.3)
+## Step 17: members and elements in compiled code
 
 Status: not started.
 
@@ -59,7 +59,7 @@ index that is a float, and a value that does not convert.
 
 **Then stop. Claude reviews.**
 
-## Step 18: C calls in compiled code (version 0.6.4)
+## Step 18: C calls in compiled code
 
 Status: not started.
 
@@ -74,7 +74,7 @@ address across it.
 
 **Then stop. Claude reviews.**
 
-## Step 19: finish (version 0.7.0)
+## Step 19: finish
 
 Status: not started.
 

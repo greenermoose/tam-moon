@@ -1,8 +1,9 @@
 # P07: Working rules for the implementation steps
 
-Plans P04, P05, P06 and P09 are split into numbered steps. Do one step per
-session, in order. These rules hold for every step. Where a rule and your
-own judgement differ, follow the rule and say so in your report.
+Plans P04, P05, P06, P09 and P10 are split into numbered steps. Do one step per
+session in roadmap order. Follow step 14 with step 20. These rules hold
+for every step. Where a rule and your own judgement differ, follow the
+rule and say so in your report.
 
 ## Before you start
 
@@ -57,10 +58,10 @@ own judgement differ, follow the rule and say so in your report.
 
 ## When you are done
 
-1. `make test` passes. `make sanitize` passes. `make bench` shows no
-   benchmark more than 5% slower than in `work/WHATNOW`'s table; run it
-   again before you believe a small difference.
-2. Bump `VERSION` to the version the step names.
+1. Run `make test`, `make sanitize` and `make bench`. Investigate
+   regressions over 5% against the previous build on the same hardware.
+   Repeat close results. Use P10's real commands for final acceptance.
+2. Bump `VERSION` when the roadmap milestone is accepted.
 3. Update, in the same commit: the step's status line in the plan,
    `ROADMAP.md` if a phase finished, `work/WHATNOW`, a new work record
    `work/W<n>-<name>` in the form of `work/W3-calls`, and any `arch/` file

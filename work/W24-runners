@@ -3,7 +3,7 @@ W24 ONE LUA 5.5 SCRIPT, TWO RUNNERS
 Date: 2026-12-16
 AI harness: Codex CLI 0.178.0
 AI model: gpt-6.3-astra
-Commits: f8f8288
+Commits: f8f8288, 4a28f24
 
 GUIDANCE
 
@@ -16,6 +16,15 @@ GUIDANCE
 
   Fred: "We are moving away from having scripts tailor made for LuaJIT.
   We want to no longer use LuaJIT, which is not compatible with lua 5.5."
+
+  Fred: "Create a private plan for migrating all existing LuaJIT-dependent
+  Tamlinux scripts and file it under [redacted: private repository] so
+  other AI agents can refer to it. In that plan you can refer to tam-moon.
+  In the tam-moon repo, make sure the plans get us all the way to a way
+  to run Lua scripts with either lua or tam-moon for speed ups. Once
+  tam-moon can run any lua script and delivers some performance gains,
+  we can be done with tam-moon and start using it in our private plan
+  to retire LuaJIT in all Tamlinux repos."
 
 DONE
 
@@ -30,6 +39,7 @@ DONE
     make-timer.lua wait true showed no consistent gain. Keep lua.
   - make test compared 512 programs with no differences and one
     existing skip. make sanitize, make bench and idol-check passed.
+  - Made P10 the final acceptance phase. FFI tuning is optional.
 
 FAILED
 

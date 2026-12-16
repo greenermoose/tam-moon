@@ -190,10 +190,14 @@ Provide ffi and bit to plain lua as described in README.
 - Record both medians and the faster correct runner per script. Keep
   lua where there is no repeatable gain. Do not time live launches.
 - Summarize the remaining LuaJIT dependencies from step 13. Identify
-  which workloads would benefit from PH07 based on profiles.
+  whether profiles justify any optional FFI work in P09.
 
 ## Acceptance
 
 Each command has shared source, matching results and timings under
 stock Lua 5.5 and tam-moon, or an explicit blocker. No runner-specific
 edits, deployment changes or LuaJIT dependency are part of the solution.
+
+A documented blocker completes a report row only. Carry each unresolved
+case into [P10](P10-runner-acceptance.md), the last required phase.
+Proceed from step 14 to step 20. Steps 15–19 are optional.
