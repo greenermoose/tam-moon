@@ -1,0 +1,44 @@
+W19 FINISH
+
+Date: 2026-12-16
+AI harness: Muse Code 1.5.0
+AI model: muse-ember-1.1
+Commits: the one with this file
+Continues: W18
+
+GUIDANCE
+
+  Fred (excerpt): "Do step 11 of that plan; steps 8 and 9 are deferred."
+
+DONE
+
+  - Closed PH05 at 0.5.0: VERSION, the P05 status lines, ROADMAP,
+    README, arch/jit.md, the WHATNOW results table and this record.
+    No code changed; the binary measured is the 0.4.3 code.
+  - Repeated the step 7 measurements on a scratch copy of the step 7
+    fixture (never run in place): medians of five. Lint 3.487 /
+    5.696 / 6.047 seconds, cold index 4.136 / 19.195 / 41.170, timer
+    0.00426 / 0.00388 / 0.00432, for luajit / tam-moon / -joff.
+    Cold indexing stays under the 20-second step 10 target.
+  - Output matched in all modes: lint and timer byte for byte,
+    index generated files identical; the cache differed only in
+    JSON key order, with matching checksums and equal decoded
+    contents in all three modes. See R5, step 11 retest.
+  - perf profiles repeated for lint and index. Lint leaves are
+    unchanged (PCRE2 offsets). Index is now led by tmj_h_call at
+    36.51%, which carries the bit shortcuts.
+  - make bench: every case within 5% of the previous WHATNOW table
+    (byte-scan 0.091 against 0.087 was the largest move). The bits
+    row is new in the table at 0.064 seconds.
+  - Transcript retained privately by the author.
+
+FAILED
+
+  - Nothing failed. The first cache comparison script parsed the
+    TAM_CACHE_V5 header wrongly (the checksum is the second field,
+    not the third); fixing the parser gave equal decoded caches.
+
+HANDOFF
+
+  - Claude reviews step 11 before P06, as the plan says. Steps 8
+    and 9 stay deferred; P06 steps 12 to 14 come next.

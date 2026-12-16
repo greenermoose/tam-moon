@@ -9,7 +9,9 @@ runs in the normal interpreter.
 It is meant to replace LuaJIT, which speaks Lua 5.1, as the runtime for
 Tamlinux scripts. That needs an FFI library as well as speed. The ffi
 and bit modules exist now, in the part of LuaJIT's FFI that Tamlinux
-scripts use; arch/ffi.md lists the differences.
+scripts use; arch/ffi.md lists the differences. The usual integer cases
+of the eight bit functions have JIT shortcuts, which cut a cold corpus
+index build from about 34 to about 19 seconds (reviews/R5-profiles.md).
 
   Follows the tam-idol 1.8.0 standard.
 

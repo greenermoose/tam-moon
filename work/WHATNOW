@@ -3,12 +3,12 @@ WHATNOW
 What tam-moon is doing now and what comes next. Read this first; revise
 it at the end of every session (work/README-work).
 
-Updated: 2026-12-16, with W18
+Updated: 2026-12-16, with W19
 
 
 STATE
 
-  Version 0.4.3 on dev. The compiler is complete and passed its targets.
+  Version 0.5.0 on dev. The compiler is complete and passed its targets.
   Step 1 of P04 is done (W5): require("bit") works, in package.preload
   and not as a global. Step 2 is done (W6): the C type parser works,
   and require("ffi") gives cdef, sizeof, alignof, offsetof, os, arch
@@ -64,11 +64,15 @@ STATE
   Eight bit functions have JIT shortcuts, including nested calls.
   A cold index build took 19.004 seconds, down from 34.330,
   with matching output and decoded cache (R5).
+  P05 step 11 is done (W19): PH05 closes at 0.5.0. The step 7
+  measurements were repeated on a scratch copy; a cold index build
+  took 19.195 seconds with matching output and decoded cache.
+  Steps 8 and 9 stay deferred. No code changed in step 11.
 
 
 NEXT
 
-  1. P05 step 11 (0.5.0), then Claude reviews.
+  1. Claude reviews step 11 before P06, as the plan says.
   2. P06, steps 12 to 14.
 
   The prompts are in plans/P08-prompts.md. Skip steps 8 and 9.
@@ -78,20 +82,21 @@ NEXT
 
 BENCHMARKS
 
-  Version 0.4.0, median of five runs on one machine, in seconds.
-  Measured 2026-12-15 with make bench.
+  Version 0.5.0, median of five runs on one machine, in seconds.
+  Measured 2026-12-16 with make bench.
 
               tam-moon  lua5.5  luajit
-  calls          0.058   0.140   0.015
-  float-loop     0.035   0.325   0.035
-  sieve          0.048   0.158   0.064
-  fields         0.090   0.444   0.022
-  methods        0.287   0.689   0.014
-  closures       0.426   0.471   0.329
-  strings        1.514   1.674   0.771
-  patterns       0.128   0.130   0.101
-  sort           0.082   0.094   0.097
-  byte-scan      0.087   0.332   0.039
+  calls          0.057   0.140   0.015
+  float-loop     0.035   0.326   0.035
+  sieve          0.047   0.147   0.064
+  fields         0.091   0.442   0.022
+  methods        0.288   0.706   0.014
+  closures       0.402   0.467   0.332
+  strings        1.514   1.677   0.771
+  patterns       0.126   0.129   0.099
+  sort           0.081   0.094   0.099
+  byte-scan      0.091   0.332   0.039
+  bits           0.064     --     0.001
 
 
 WAITING FOR FRED

@@ -1,7 +1,7 @@
 # P05: Fast paths (PH05)
 
-- **Status:** in progress. Steps 7 and 10 are done, steps 8 and 9 are deferred,
-  and step 11 is next. Hot inner loops already keep numbers in CPU
+- **Status:** done. Steps 7, 10 and 11 are done, steps 8 and 9 are deferred.
+  Hot inner loops already keep numbers in CPU
   registers, and calls between compiled functions are direct; both came
   earlier, in PH02 and PH03.
 - **Goal:** speed up what real scripts spend their time on.
@@ -165,7 +165,8 @@ Update `arch/jit.md`, which names the functions that `tmj_h_call` does.
 
 ## Step 11: finish (version 0.5.0)
 
-Status: not started.
+Status: done (W19). The step 7 measurements were repeated on a scratch
+copy; see the step 11 retest section in `reviews/R5-profiles.md`.
 
 Update `arch/jit.md`, `README`, the results table in `work/WHATNOW` and
 `ROADMAP.md`. Repeat the measurements of step 7 and add them to

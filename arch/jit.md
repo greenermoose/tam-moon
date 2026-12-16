@@ -37,6 +37,10 @@ A shortcut can take arguments up to the Lua stack top and publish its one
 result as an open result list for the next instruction. Hooks, limited
 stack room, and inputs outside the shortcut's usual case use normal calls.
 
+Shortcuts for `pairs`/`ipairs` loops and for fields inherited through
+`__index` were considered in PH05 and deferred: profiles of real scripts
+showed no gain from either (see `reviews/R5-profiles.md`).
+
 A method lookup first tries the object. It then proves that the key is
 absent there, by walking its hash chain, and looks in the table that
 `__index` names.

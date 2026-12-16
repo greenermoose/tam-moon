@@ -143,3 +143,54 @@ These are the wall times in seconds.
 The median fell by 44.6%. Separate cold runs matched for generated
 corpus files, stdout, stderr and exit status. Every cache payload
 matched its checksum and both decoded to the same contents.
+
+## Step 11 retest (0.5.0)
+
+On 2026-12-16 the step 7 fixture was copied to scratch and all three
+scripts were timed again: median of five independent invocations,
+stdout discarded, each index run starting from fresh input with an
+empty cache. The binary measured was the 0.4.3 code; 0.5.0 changes
+no code, only the version and these records.
+
+| Script | LuaJIT | tam-moon | tam-moon -joff |
+| --- | ---: | ---: | ---: |
+| lint-corpus.lua | 3.487 | 5.696 | 6.047 |
+| build-index.lua | 4.136 | 19.195 | 41.170 |
+| make-timer.lua | 0.00426 | 0.00388 | 0.00432 |
+
+Runs behind the medians, in seconds:
+
+- lint-corpus.lua: LuaJIT 3.552, 3.477, 3.444, 3.534, 3.487;
+  tam-moon 5.696, 5.523, 5.565, 5.775, 5.795;
+  -joff 6.047, 5.988, 6.047, 6.051, 6.141.
+- build-index.lua: LuaJIT 4.208, 4.057, 5.181, 4.136, 4.064;
+  tam-moon 19.053, 19.195, 19.222, 19.243, 19.083;
+  -joff 41.934, 40.692, 41.336, 40.086, 41.170.
+- make-timer.lua: LuaJIT 0.00567, 0.00370, 0.00413, 0.00445, 0.00426;
+  tam-moon 0.00462, 0.00388, 0.00391, 0.00386, 0.00379;
+  -joff 0.00564, 0.00508, 0.00391, 0.00335, 0.00432.
+
+The cold index median agrees with the step 10 retest (19.195 against
+19.004 seconds) and stays well under the 20-second step 10 target.
+Lint and timer times are in line with step 7; the timer still runs
+for a few milliseconds and its times overlap between runtimes.
+
+Output comparison repeated the pilot runs for every script and
+runtime. Lint stdout and stderr matched byte for byte in all three
+modes, as did the timer's success, exit 7 and nested-session runs.
+Index stdout, stderr and exit status matched, and the generated
+corpus files were identical. The cache file again differed only in
+JSON object-key order: each payload matched its checksum and all
+three decoded to the same contents.
+
+Profiles were repeated with `perf record -e cycles:u -F 1999` for the
+linter and the indexer under tam-moon. The linter's leading symbols
+are unchanged (the three PCRE2 offsets 0x7f343, 0x7f553 and 0x7f34c
+at 11.92%, 7.37% and 6.87%); read/execute anonymous mappings were
+8.13% of its samples. The indexer's leading symbol is now
+`tmj_h_call` at 36.51%, which carries the bit shortcuts; the
+individual `tmf_bxor`, `tmf_ror` and `tmf_band` symbols from step 7
+no longer appear separately. Its read/execute anonymous mappings
+were 33.85% of samples. No new step is proposed from these profiles:
+the remaining index cost is call dispatch itself, and steps 8 and 9
+stay deferred.
