@@ -4,8 +4,8 @@ Write one Lua 5.5 script and run it unchanged under stock `lua` or
 `tam-moon`. Retire LuaJIT dependencies. Choose the faster correct
 runner for each script on representative workloads.
 
-- **Current version:** `0.5.3` (branch `dev`)
-- **Progress:** 5 of 7 phases done.
+- **Current version:** `0.6.0` (branch `dev`)
+- **Progress:** 6 of 7 phases done.
 - **Versioning:** each phase ends at a minor version; patch versions are
   fixes and steps inside a phase.
 
@@ -18,7 +18,7 @@ runner for each script on representative workloads.
 | **PH03** | 0.3.0 | Complete the baseline JIT | [P03-baseline-jit.md](plans/P03-baseline-jit.md) | Done (2026-12-15) |
 | **PH04** | 0.4.0 | FFI library and `bit` module | [P04-ffi.md](plans/P04-ffi.md) | Done (2026-12-15) |
 | **PH05** | 0.5.0 | Speed up what real scripts need | [P05-fast-paths.md](plans/P05-fast-paths.md) | Done (2026-12-16) |
-| **PH06** | 0.6.0 | Compare unchanged Lua 5.5 scripts with both runners | [P06-migration-pilot.md](plans/P06-migration-pilot.md) | In progress |
+| **PH06** | 0.6.0 | Compare unchanged Lua 5.5 scripts with both runners | [P06-migration-pilot.md](plans/P06-migration-pilot.md) | Done (2026-12-16) |
 | **PH07** | 0.7.0 | Prove compatibility, installation and a real speedup | [P10-runner-acceptance.md](plans/P10-runner-acceptance.md) | Planned |
 
 ## Decided
@@ -82,7 +82,7 @@ runner for each script on representative workloads.
 | --- | --- | --- |
 | **0.5.2** | The pilot: scripts ported and timed ([R7](reviews/R7-pilot.md)) | Done (2026-12-16) |
 | **0.5.3** | How much needs changing in all the scripts ([R9](reviews/R9-habits.md)) | Done (2026-12-16) |
-| **0.6.0** | Report correctness and speed per script | Planned |
+| **0.6.0** | Report correctness and speed per script ([R10](reviews/R10-migration.md)) | Done (2026-12-16) |
 
 ### Phase PH07: Finish the two runners — [P10](plans/P10-runner-acceptance.md)
 

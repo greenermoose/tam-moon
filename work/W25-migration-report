@@ -1,0 +1,48 @@
+W25 TWO-RUNNER LUA 5.5 MIGRATION REPORT
+
+Date: 2026-12-16
+AI harness: Antigravity 1.5.32
+AI model: gemini-4-neon
+
+GUIDANCE
+
+  Fred: "/plan Do the next work slice of tam-moon"
+
+DONE
+
+  - Completed P06 step 14 in reviews/R10-migration.md and closed PH06
+    at version 0.6.0 (no src/ changes).
+  - Evaluated all four step 12 commands on one shared Lua 5.5 source
+    tree (including one native-operator tam/sha256.lua) under stock
+    Lua 5.5.1 (with build/lua55/?.so) and build/tam-moon:
+    - lint-corpus.lua: 57/57 tests, clean and injected-error match,
+      6742.4 ms lua vs 6296.3 ms tam-moon (5/6 pairs, recommend
+      tam-moon).
+    - build-index.lua (cold): 43/43 tests, 10 generated index files
+      byte-for-byte identical + state.json verified, 15492.1 ms lua vs
+      8868.8 ms tam-moon (6/6 pairs, 1.75x, recommend tam-moon).
+    - assemble-corpus.lua (cold): 21/21 tests, all 3,021 output files
+      byte-for-byte identical, 18696.8 ms lua vs 10780.6 ms tam-moon
+      (6/6 pairs, 1.73x, recommend tam-moon).
+    - make-timer.lua: exit 0, exit 7, wait subtraction, and 10-stage
+      make test report format all match; wait true saves <1 ms under
+      tam-moon (static ffi vs dlopen), so keeping lua is practical.
+  - Summarized R9 habits across 13 repos and confirmed R7 profiles
+    (4.3% FFI dispatch overhead) do not justify optional P09 work.
+  - Updated reviews/README-reviews, plans/P06-migration-pilot.md,
+    ROADMAP.md, VERSION (0.6.0), and work/WHATNOW.
+
+FAILED
+
+  - Initial test_build_index.lua corpus-and-test sub-make shelled out
+    to luajit because with_make_fixture hardcoded luajit. Passing
+    arg[-1] in scratch fixed it and ran all 43 tests under each Lua
+    5.5 runner.
+  - Initial pair 6 of build-index.lua hit /tmp space pressure; cleaned
+    scratch trees and re-ran pair 6 cleanly.
+
+HANDOFF
+
+  PH06 is done (0.6.0). Start PH07 / P10 step 20 (prove stock Lua 5.5
+  compatibility in the test suite, 0.6.1). Step 14 is a Claude review
+  stop per plans/P08-prompts.md.

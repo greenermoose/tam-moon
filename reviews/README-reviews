@@ -70,6 +70,7 @@ IN THIS REPOSITORY
   R7-pilot.md          the pilot's results (step 12 of P06)
   R8-pilot-check.md    a check of R7
   R9-habits.md         LuaJIT / Lua 5.1 habits across 13 repos (step 13 of P06)
+  R10-migration.md     two-runner Lua 5.5 report (step 14 of P06)
 
   Add one line per review: its file name and
   what it reviewed.

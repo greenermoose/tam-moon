@@ -3,7 +3,7 @@ WHATNOW
 What tam-moon is doing now and what comes next. Read this first; revise
 it at the end of every session (work/README-work).
 
-Updated: 2026-12-16, with W24
+Updated: 2026-12-16, with W25
 
 
 STATE
@@ -13,30 +13,36 @@ STATE
   and bit, matching FFI tests and tools/compare-script (see README).
   The original LuaJIT pilot is historical evidence only.
 
-  Version 0.5.3 on dev. PH01 to PH05 are done: the compiler, the ffi
-  and bit modules, and the bit shortcuts. arch/jit.md and arch/ffi.md
-  describe them, and the records W5 to W19 say how they came about.
+  Version 0.6.0 on dev. PH01 to PH06 are done: the compiler, the ffi
+  and bit modules, the bit shortcuts, and the Lua 5.5 two-runner
+  migration report. arch/jit.md and arch/ffi.md describe the runtime,
+  and W5 to W25 record how it came about.
 
-  See R7 and R8 for the original P06 pilot. Its separate versions of
-  SHA-256 are historical. Use one implementation in step 14.
+  P06 step 14 (W25, reviews/R10-migration.md) compared all four step
+  12 commands on one shared Lua 5.5 source tree (including one native-
+  operator tam/sha256.lua) under stock Lua 5.5.1 and tam-moon. All
+  tests, outputs, and generated files matched byte-for-byte. tam-moon
+  won 6/6 pairs on build-index.lua (1.75x) and assemble-corpus.lua
+  (1.73x), and 5/6 on lint-corpus.lua (1.07x); make-timer.lua saves
+  <1 ms so lua stays practical. Profiles do not justify optional P09.
 
-  P06 step 13 (W23, reviews/R9-habits.md) is done. tools/find-51-habits
-  scanned 403 Lua files across 13 archived repositories: 389 compile,
-  13 assign to a for control variable (14 sites), 1 uses LL literals
-  (2 sites), 79 sure sites across 51 files, and 1,512 look sites
-  (estimated ~95-110 total edits plus runtime-only checks).
+  P06 step 13 (W23, reviews/R9-habits.md) scanned 403 Lua files across
+  13 repos: 389 compile, 79 sure sites across 51 files, ~100-120
+  estimated static edits plus runtime-only checks.
 
   Steps 8 and 9 of P05 stay deferred.
 
 
 NEXT
 
-  1. P06 step 14. Compare whole scripts with the same Lua 5.5 sources,
-     dependencies and inputs. Report both times and the runner choice
-     for each. Check generated files too.
-  2. P10 steps 20 to 22. Verify compatibility, staged installs and
-     repeatable gains on real work. Stop after the accepted build.
-     P09 is optional. See plans/P10-runner-acceptance.md.
+  1. P10 step 20 (0.6.1). Add repeatable stock Lua 5.5 compatibility
+     comparisons to the test suite (files, shebangs, stdin, -e, -l,
+     --, args, env, package paths, cwd, errors, coroutines, hooks,
+     finalizers, callbacks, I/O, native modules). See
+     plans/P10-runner-acceptance.md.
+  2. P10 steps 21 and 22 (0.6.2, 0.7.0). Prove the installed pair
+     outside the checkout without Python or LuaJIT, then confirm a
+     repeatable real speedup and stop. P09 remains optional.
 
 
 BENCHMARKS

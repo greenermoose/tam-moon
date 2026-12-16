@@ -1,6 +1,6 @@
 # P06: Migration pilot (PH06)
 
-- **Status:** in progress
+- **Status:** done (2026-12-16)
 - **Goal:** retire LuaJIT dependencies and select a runner for each
   Lua 5.5 script without changing the script when switching runners.
 
@@ -173,7 +173,7 @@ pass, and `VERSION` is 0.5.3. `make bench` is not needed.
 
 ## Step 14: the report (version 0.6.0)
 
-Status: not started.
+Status: done (2026-12-16, W25, `reviews/R10-migration.md`).
 
 Write `reviews/R10-migration.md` for Fred. For each step 12 command,
 record the input, dependency revisions and any one-time changes needed
