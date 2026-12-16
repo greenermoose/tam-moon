@@ -20,32 +20,16 @@ and the plan's name.
     you will add or change and the tests you will write. When you finish,
     commit and end with the report that the working rules describe.
 
-## The next step: the size of the job
+## The Lua 5.5 pilot
 
-    Work in the tam-moon repository, in its existing clone on branch dev.
-    tam-moon is Lua 5.5 with a JIT, meant to replace LuaJIT for Tamlinux
-    scripts. Read ../AGENTS.md, plans/P07-working-rules.md and
-    plans/P06-migration-pilot.md in full, then work/WHATNOW,
-    reviews/R8-pilot-check.md and, for how a tool here is written,
-    tools/collect-cdefs. Do step 13 of P06 and nothing else.
-
-    This step writes a tool that reads Lua files and counts what must
-    change for Lua 5.5. Change no code in src/ and nothing in any other
-    repository; the tool reads copies made with git archive in your
-    scratch folder. Follow the working rules, including what you must not
-    edit and when to stop. The one Makefile change allowed is the new
-    test stage that the plan names.
-
-    Before you write code, list the files you will add or change, the
-    rows in each of the three groups, and the tests. Write the tests
-    first. A wrong count is worse than no count: if a check in the plan
-    shows the tool is wrong, fix the tool, not the check.
-
-    When you finish, record the results in reviews/R9-habits.md, add its
-    line to reviews/README-reviews, set the version in VERSION and
-    ROADMAP.md to 0.5.3, commit to dev without pushing, and end with the
-    report that the working rules describe. Then stop. Do not start
-    step 14.
+    Read arch/principles.md first. Fred clarified the goal on 2026-12-16.
+    This supersedes the blanket migration question in P06. Step 13
+    identifies legacy LuaJIT assumptions for a one-time Lua 5.5 port.
+    Step 14 should report each script separately. Use the same source
+    and modules with lua and tam-moon. Check results, then time whole
+    commands including startup. Give both medians, inputs and the
+    recommended runner. Report incompatibilities separately. Do not
+    infer a runner choice from the old LuaJIT timings or -joff.
 
 ## Continue a step that was not finished
 

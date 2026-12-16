@@ -1,17 +1,19 @@
 TAM-MOON - A JIT FOR LUA 5.5
 
-tam-moon runs Lua 5.5 scripts faster than plain lua. It is the official
-Lua 5.5.1 interpreter with a compiler added: functions and loops that
-run often are turned into x86-64 machine code while the script runs.
-The language is exactly Lua 5.5. Anything the compiler does not handle
-runs in the normal interpreter.
+Write one Lua 5.5 script. Run that same file with lua or tam-moon.
+Choose the faster runner for each script on representative inputs.
+Keep the choice in the caller or build recipe. The script should
+never need a runner check, a second implementation or a source edit
+to switch runners.
 
-It is meant to replace LuaJIT, which speaks Lua 5.1, as the runtime for
-Tamlinux scripts. That needs an FFI library as well as speed. The ffi
-and bit modules exist now, in the part of LuaJIT's FFI that Tamlinux
-scripts use; arch/ffi.md lists the differences. The usual integer cases
-of the eight bit functions have JIT shortcuts, which cut a cold corpus
-index build from about 34 to about 19 seconds (reviews/R5-profiles.md).
+tam-moon adds an x86-64 just-in-time compiler to Lua 5.5.1. The Lua
+interpreter executes code the compiler does not handle. Compilation
+takes time, so plain Lua can win, especially on short tasks.
+
+Tamlinux is retiring LuaJIT. Moving a Lua 5.1 script to Lua 5.5 may
+require a one-time port. Use Lua 5.5 syntax and libraries. For scripts
+that need C calls or the bit library, both runners can use the same
+ffi and bit implementations (arch/ffi.md).
 
   Follows the tam-idol 1.8.0 standard.
 
@@ -21,18 +23,38 @@ BUILDING
   make                 build build/tam-moon
   make test            run the tests
   make sanitize        run the tests with assertions and sanitizers
-  make bench           compare with plain Lua and LuaJIT
+  make bench           compare benchmark timings
   make install         install under PREFIX (default $HOME/.local)
   make uninstall       remove what make install installed
   make clean           remove build output
 
-  A C compiler and make are enough. With luajit present, make also
-  prints how long each stage took; TIMING=0 turns that off.
+  Build with a C compiler and make. Use stock Lua 5.5 as the reference.
 
 
 RUNNING
 
-  tam-moon script.lua      run a script; options are the same as lua's
+  lua script.lua
+  tam-moon script.lua
+
+  tam-moon bundles ffi and bit. To provide them to stock Lua in this
+  checkout, run these from the repository root in your test shell.
+
+    make -f tools/lua-modules.mk
+    export LUA_CPATH_5_5="$PWD/build/lua55/?.so;;"
+
+  For a repeatable command with no stdin, use Python 3 to compare it.
+
+    tools/compare-script tests/programs/bit-fastcall.lua
+
+  This runs the file twelve times. Use disposable inputs and check
+  generated files separately. Any failure or difference in stdout
+  or stderr stops the comparison. The tool recommends tam-moon if it
+  wins at least five of six alternating pairs and has a lower median
+  elapsed time including startup. Otherwise keep lua. Recheck close
+  results on a quiet machine. Never benchmark during normal execution.
+
+  Compiler controls for diagnosis and tests only
+
   tam-moon -joff ...       without the compiler
   tam-moon -jalways ...    compile everything at first use, for testing
 

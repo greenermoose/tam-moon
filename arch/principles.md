@@ -23,8 +23,15 @@ a new Lua release can be merged.
 
 ## Measure
 
-Each speed claim comes from `make bench`. Compare with plain Lua and with
-LuaJIT.
+Compare the same Lua 5.5 source, modules, arguments and inputs with
+stock `lua` and `tam-moon`. Check exit status, output and generated files
+before comparing elapsed times. Use `tools/compare-script` for repeatable
+commands. Use `make bench` to investigate individual operations.
+
+Choose a runner per script outside the source. Keep plain Lua when the
+results are inconclusive. LuaJIT is being retired. Port legacy 5.1 code
+once to shared 5.5 code. Never maintain a LuaJIT variant or depend on
+`jit` in an application. Compiler tests can exercise compiler controls.
 
 ## Idle costs nothing
 

@@ -1,13 +1,13 @@
-#!/usr/bin/env luajit
+#!/usr/bin/env lua
 -- make-timer.lua: Track Make stage progress and script execution time.
 --
 -- Usage:
---   luajit tools/make-timer.lua session <label> <cmd...>
---   luajit tools/make-timer.lua run <stage> <cmd...>
---   luajit tools/make-timer.lua wait <cmd...>
+--   lua tools/make-timer.lua session <label> <cmd...>
+--   lua tools/make-timer.lua run <stage> <cmd...>
+--   lua tools/make-timer.lua wait <cmd...>
 --
 -- Follows the Tamlinux Make script standard (arch/make-standard.md) and
--- LuaJIT module standard (arch/lua-modules.md). Measures script run time
+-- Lua 5.5 with the ffi module. Measures script run time
 -- only, excluding human approval and interactive wait time.
 
 local bit = require("bit")

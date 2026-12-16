@@ -1,7 +1,6 @@
 #!/bin/sh
 # Run every tests/ffi/*.lua file with the given tam-moon binary in each
-# JIT mode. All modes must print the same and exit 0. Files without a
-# "-- tam-moon only" first-line marker must also match luajit exactly.
+# JIT mode. All modes must print the same and exit 0. Every file must match Lua 5.5.
 # Usage: sh tests/ffi/run.sh <binary>
 
 set -u
@@ -11,9 +10,12 @@ case $bin in
     /*) ;;
     *) bin=$PWD/$bin ;;
 esac
-luajit=${LUAJIT:-luajit}
+lua=${LUA:-lua}
 dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-# The test library the calls tests load, for tam-moon and luajit alike.
+root=$(cd "$dir/../.." && pwd)
+make -s -C "$root" -f tools/lua-modules.mk modules || exit 1
+export LUA_CPATH_5_5="$root/build/lua55/?.so;;"
+"$lua" -e 'assert(_VERSION == "Lua 5.5")' || exit 1
 TMF_TESTLIB=${TMF_TESTLIB:-$dir/../../build/ffi/testlib.so}
 export TMF_TESTLIB
 tmp=$(mktemp -d)
@@ -22,8 +24,6 @@ trap 'rm -rf "$tmp"' EXIT INT TERM
 ran=0
 compared=0
 failed=0
-have_luajit=1
-command -v "$luajit" >/dev/null 2>&1 || have_luajit=0
 
 for f in "$dir"/*.lua; do
     [ -e "$f" ] || continue
@@ -48,29 +48,26 @@ for f in "$dir"/*.lua; do
         echo "FAIL $base (JIT always differs from off)"
         diff "$tmp/off.out" "$tmp/always.out" || true
     fi
-    if grep -q '^-- tam-moon only' "$f"; then
-        :
-    elif [ "$have_luajit" -eq 0 ]; then
-        :
+    if ! "$lua" "$f" >"$tmp/lua.out" 2>"$tmp/lua.err"; then
+        ok=0
+        echo "FAIL $base (lua)"
+        cat "$tmp/lua.err"
     else
         compared=$((compared + 1))
-        if ! "$luajit" "$f" >"$tmp/luajit.out" 2>"$tmp/luajit.err"; then
-            ok=0
-            echo "FAIL $base (luajit)"
-            cat "$tmp/luajit.err"
-        elif ! cmp -s "$tmp/off.out" "$tmp/luajit.out"; then
-            ok=0
-            echo "FAIL $base (differs from luajit)"
-            diff "$tmp/off.out" "$tmp/luajit.out" || true
-        fi
+        for mode in off on always; do
+            for stream in out err; do
+                if ! cmp -s "$tmp/$mode.$stream" "$tmp/lua.$stream"; then
+                    ok=0
+                    echo "FAIL $base (JIT $mode differs from lua)"
+                    diff "$tmp/lua.$stream" "$tmp/$mode.$stream" || true
+                fi
+            done
+        done
     fi
     if [ "$ok" -eq 0 ]; then
         failed=$((failed + 1))
     fi
 done
 
-if [ "$have_luajit" -eq 0 ]; then
-    echo "luajit not found: $ran file(s) not compared with it"
-fi
-echo "ffi: $ran file(s) ran, $compared compared with luajit, $failed failed"
+echo "ffi: $ran file(s) ran, $compared compared with lua, $failed failed"
 [ "$failed" -eq 0 ]

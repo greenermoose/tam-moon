@@ -1,0 +1,35 @@
+W24 ONE LUA 5.5 SCRIPT, TWO RUNNERS
+
+Date: 2026-12-16
+AI harness: Codex CLI 0.178.0
+AI model: gpt-6.3-astra
+Commits: this record accompanies the changes
+
+GUIDANCE
+
+  Fred: "The goal of the tam-moon repo is to allow us to write run lua
+  scripts for Tamlinux using either lua or tam-moon. We shouldn't have to
+  change the script at all. Where we can run it faster with tam-moon we
+  will use tam-moon. Where the script runs faster with regular lua, we
+  will use regular lua. Is that clear? Is that what we're doing with
+  tam-moon now? Fix it if the repo has drifted from that mandate."
+
+  Fred: "We are moving away from having scripts tailor made for LuaJIT.
+  We want to no longer use LuaJIT, which is not compatible with lua 5.5."
+
+DONE
+
+  - Added loadable ffi and bit for stock Lua and compared all 16 FFI
+    cases with three compiler modes. All matched.
+  - Tested the comparison tool with equal output, different output and
+    failed commands. The bit test favored tam-moon in six pairs.
+
+FAILED
+
+  - The old pilot measured LuaJIT and different source variants. It
+    cannot select a runner for a shared script.
+
+HANDOFF
+
+  Compare real Lua 5.5 commands on identical inputs. Check generated
+  files separately. Keep runner selection outside the script.

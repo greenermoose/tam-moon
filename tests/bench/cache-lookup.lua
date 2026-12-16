@@ -1,6 +1,6 @@
 -- R2 finding 7: measure ffi.C lookup speed here, not in make test.
 -- Prints both times and asserts nothing, so a busy machine cannot
--- fail a test. Run under tam-moon or luajit.
+-- fail a test. Run under tam-moon or Lua 5.5 with ffi.
 local ffi = require("ffi")
 ffi.cdef[[int getpid(void);]]
 

@@ -1,8 +1,7 @@
 # P09: FFI speed (PH07)
 
 - **Status:** not started
-- **Goal:** make C calls and cdata access fast enough that FFI scripts do
-  not lose by moving from LuaJIT.
+- **Goal:** make C calls and cdata access faster on real Lua 5.5 scripts.
 
 Read `plans/P07-working-rules.md`, `arch/ffi.md`, `arch/jit.md` and "How to
 change the JIT safely" in `plans/P05-fast-paths.md` first. Do one step per
@@ -26,8 +25,8 @@ Status: not started. No optimizing in this step.
 
 Add to `tests/bench/`: a call with an integer, a call with a string, a
 struct member, an array element, `ffi.new` and `ffi.string`. They run under
-tam-moon and LuaJIT and are skipped under plain Lua, as `bits` is. Use each
-result, so LuaJIT cannot drop the loop. Record the table in `work/WHATNOW`,
+tam-moon and plain Lua 5.5 with the shared modules. Compare each
+result before accepting any timing. Record the table in `work/WHATNOW`,
 and profile each with `perf`.
 
 ## Step 16: a cheaper general path (version 0.6.2)
