@@ -97,7 +97,7 @@ Done when all of that is recorded, and `make test`, `make sanitize` and
 
 ## Step 13: how big is the whole job (version 0.5.3)
 
-Status: not started.
+Status: done (2026-12-16, W23, `reviews/R9-habits.md`).
 
 Write `tools/find-51-habits` in Lua 5.5 and run it over the neighbouring
 repositories. It only reads. Change nothing in `src/`.

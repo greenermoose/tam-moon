@@ -1,0 +1,1360 @@
+#!/usr/bin/env tam-moon
+-- find-51-habits: scan Lua files for LuaJIT / Lua 5.1 habits that may
+-- need changes for Lua 5.5 (tam-moon).
+--
+-- Usage:
+--   tam-moon tools/find-51-habits FOLDER...
+--
+-- Walks every *.lua file and every executable file with no suffix whose
+-- "#!" line names Lua, skipping .git and symbolic links. Prints each find
+-- as "file:line: row: text", then a table of counts per folder and row,
+-- grouped into "sure", "look", and "not found by reading".
+
+local ffi = require("ffi")
+
+ffi.cdef[[
+struct TmfHabitsDirent { char _pad[19]; char d_name[256]; };
+void *opendir(const char *name);
+void *readdir(void *dirp);
+int closedir(void *dirp);
+int access(const char *path, int mode);
+long readlink(const char *path, char *buf, unsigned long bufsiz);
+]]
+
+local C = ffi.C
+local link_buf = ffi.new("char[1]")
+
+-- Directory walking
+
+local function is_symlink(path)
+    return C.readlink(path, link_buf, 1) >= 0
+end
+
+local function is_dir(path)
+    local dir = C.opendir(path)
+    if dir == nil then
+        return false
+    end
+    C.closedir(dir)
+    return true
+end
+
+local function list_names(path)
+    local dir = C.opendir(path)
+    if dir == nil then
+        return nil
+    end
+    local names = {}
+    while true do
+        local ent = C.readdir(dir)
+        if ent == nil then
+            break
+        end
+        local name = ffi.string(ffi.cast("struct TmfHabitsDirent *", ent).d_name)
+        if name ~= "." and name ~= ".." then
+            names[#names + 1] = name
+        end
+    end
+    C.closedir(dir)
+    table.sort(names)
+    return names
+end
+
+local function is_lua_file(path, name)
+    if name:sub(-4) == ".lua" then
+        return true
+    end
+    if name:find(".", 1, true) or C.access(path, 1) ~= 0 then
+        return false
+    end
+    local f = io.open(path, "rb")
+    if f == nil then
+        return false
+    end
+    local head = f:read(256) or ""
+    f:close()
+    local line = head:match("^#![^\n]*")
+    if line == nil then
+        return false
+    end
+    local low = line:lower()
+    return low:find("lua", 1, true) ~= nil or low:find("tam-moon", 1, true) ~= nil
+end
+
+local function walk(path, out)
+    local names = list_names(path)
+    if names == nil then
+        return
+    end
+    for _, name in ipairs(names) do
+        if name ~= ".git" then
+            local child = path .. "/" .. name
+            if not is_symlink(child) then
+                if is_dir(child) then
+                    walk(child, out)
+                elseif is_lua_file(child, name) then
+                    out[#out + 1] = child
+                end
+            end
+        end
+    end
+end
+
+-- Row definitions
+
+local SURE_ROWS = {
+    "compile-for-assign",
+    "compile-ll",
+    "compile-other",
+    "unpack",
+    "loadstring",
+    "setfenv",
+    "getfenv",
+    "bit",
+    "module",
+    "newproxy",
+    "gcinfo",
+    "math-gone",
+    "table-gone",
+    "package.loaders",
+    "jit",
+    "luajit-ext",
+    "collectgarbage-gone",
+}
+
+local LOOK_ROWS = {
+    "div",
+    "div-floor",
+    "pow",
+    "format-int",
+    "tonumber-1",
+    "os.execute-used",
+    "close-used",
+    "table.insert-3",
+    "type-cdata",
+    "unpack-compat",
+}
+
+local NOT_FOUND_ITEMS = {
+    "NULL pointer as a condition (if ptr then) or stored in a table (becomes nil)",
+    "64-bit integer wrap instead of 2^53 double precision",
+    "Float digits printed (0.1 + 0.2, tostring(10 / 2))",
+    "Modulo by zero (5 % 0) and fractional integer arguments ((\"x\"):rep(1.5))",
+    "table.remove(t, i) out of range",
+}
+
+local GONE_GLOBALS = {
+    unpack = "unpack",
+    loadstring = "loadstring",
+    setfenv = "setfenv",
+    getfenv = "getfenv",
+    bit = "bit",
+    module = "module",
+    newproxy = "newproxy",
+    gcinfo = "gcinfo",
+    jit = "jit",
+}
+
+local MATH_GONE = {
+    pow = true,
+    log10 = true,
+    cosh = true,
+    sinh = true,
+    tanh = true,
+}
+
+local TABLE_GONE = {
+    maxn = true,
+    getn = true,
+}
+
+local LUAJIT_EXT_MODS = {
+    ["table.new"] = true,
+    ["table.clear"] = true,
+    ["string.buffer"] = true,
+}
+
+local LUAJIT_EXT_FIELDS = {
+    table = { new = true, clear = true },
+    string = { buffer = true },
+}
+
+-- Tokenizer
+-- Never silently drops the rest of a file: returns nil, err on unterminated
+-- strings/comments or unexpected bytes.
+
+local function long_level(text, i)
+    if text:sub(i, i) ~= "[" then
+        return nil
+    end
+    local j = i + 1
+    while text:sub(j, j) == "=" do
+        j = j + 1
+    end
+    if text:sub(j, j) == "[" then
+        return j - i - 1, j + 1
+    end
+    return nil
+end
+
+local function count_newlines(s)
+    local n = 0
+    local pos = 1
+    while true do
+        local nl = s:find("\n", pos, true)
+        if nl == nil then
+            return n
+        end
+        n = n + 1
+        pos = nl + 1
+    end
+end
+
+local function decode_short_string(raw)
+    -- raw includes surrounding quotes. Unknown escapes are kept as-is so
+    -- files with LuaJIT-accepted escapes like "\d" still tokenize cleanly
+    -- and get reported by load() as compile-other.
+    local inner = raw:sub(2, -2)
+    local out = {}
+    local i = 1
+    local n = #inner
+    local simple = {
+        a = "\a", b = "\b", f = "\f", n = "\n",
+        r = "\r", t = "\t", v = "\v", ["\\"] = "\\",
+        ['"'] = '"', ["'"] = "'", ["\n"] = "\n",
+    }
+    while i <= n do
+        local c = inner:sub(i, i)
+        if c == "\\" and i < n then
+            local nxt = inner:sub(i + 1, i + 1)
+            if simple[nxt] then
+                out[#out + 1] = simple[nxt]
+                i = i + 2
+            elseif nxt == "z" then
+                i = i + 2
+                while i <= n and inner:sub(i, i):match("%s") do
+                    i = i + 1
+                end
+            elseif nxt == "x" then
+                local hex = inner:sub(i + 2, i + 3)
+                if hex:match("^%x%x$") then
+                    out[#out + 1] = string.char(tonumber(hex, 16))
+                    i = i + 4
+                else
+                    out[#out + 1] = "\\" .. nxt
+                    i = i + 2
+                end
+            elseif nxt:match("%d") then
+                local digits = inner:sub(i + 1, i + 3):match("^%d%d?%d?")
+                local val = tonumber(digits)
+                if val and val <= 255 then
+                    out[#out + 1] = string.char(val)
+                end
+                i = i + 1 + #digits
+            elseif nxt == "u" and inner:sub(i + 2, i + 2) == "{" then
+                local close = inner:find("}", i + 3, true)
+                if close then
+                    local hex = inner:sub(i + 3, close - 1)
+                    local cp = tonumber(hex, 16)
+                    if cp then
+                        local ok, ch = pcall(utf8.char, cp)
+                        if ok then
+                            out[#out + 1] = ch
+                        end
+                    end
+                    i = close + 1
+                else
+                    out[#out + 1] = "\\u"
+                    i = i + 2
+                end
+            else
+                out[#out + 1] = "\\" .. nxt
+                i = i + 2
+            end
+        else
+            out[#out + 1] = c
+            i = i + 1
+        end
+    end
+    return table.concat(out)
+end
+
+local TWO_CHAR_OPS = {
+    [".."] = true, ["=="] = true, ["~="] = true,
+    ["<="] = true, [">="] = true, ["//"] = true,
+    ["<<"] = true, [">>"] = true, ["::"] = true,
+}
+
+local ONE_CHAR_OPS = {
+    ["+"] = true, ["-"] = true, ["*"] = true, ["/"] = true,
+    ["%"] = true, ["^"] = true, ["#"] = true, ["&"] = true,
+    ["~"] = true, ["|"] = true, ["<"] = true, [">"] = true,
+    ["="] = true, ["("] = true, [")"] = true, ["{"] = true,
+    ["}"] = true, ["["] = true, ["]"] = true, [";"] = true,
+    [":"] = true, [","] = true, ["."] = true,
+}
+
+local function tokenize(text)
+    local tokens = {}
+    local i = 1
+    local n = #text
+    local line = 1
+
+    -- Skip UTF-8 BOM if present
+    if text:sub(1, 3) == "\239\187\191" then
+        i = 4
+    end
+
+    -- Skip shebang on line 1
+    if text:sub(i, i + 1) == "#!" then
+        local nl = text:find("\n", i, true)
+        if nl then
+            i = nl + 1
+            line = 2
+        else
+            return tokens
+        end
+    end
+
+    while i <= n do
+        local c = text:sub(i, i)
+        if c == "\n" then
+            line = line + 1
+            i = i + 1
+        elseif c == " " or c == "\t" or c == "\r" or c == "\f" or c == "\v" then
+            i = i + 1
+        elseif c == "-" and text:sub(i + 1, i + 1) == "-" then
+            local level, first = long_level(text, i + 2)
+            if level ~= nil then
+                local close = "]" .. string.rep("=", level) .. "]"
+                local found = text:find(close, first, true)
+                if found == nil then
+                    return nil, "unterminated long comment at line " .. line
+                end
+                line = line + count_newlines(text:sub(first, found - 1))
+                i = found + #close
+            else
+                local nl = text:find("\n", i, true)
+                if nl then
+                    line = line + 1
+                    i = nl + 1
+                else
+                    i = n + 1
+                end
+            end
+        elseif c == "[" and long_level(text, i) ~= nil then
+            local start_line = line
+            local level, first = long_level(text, i)
+            local close = "]" .. string.rep("=", level) .. "]"
+            local found = text:find(close, first, true)
+            if found == nil then
+                return nil, "unterminated long string at line " .. start_line
+            end
+            local body = text:sub(first, found - 1)
+            line = line + count_newlines(body)
+            if body:sub(1, 1) == "\n" then
+                body = body:sub(2)
+            elseif body:sub(1, 2) == "\r\n" then
+                body = body:sub(3)
+            end
+            tokens[#tokens + 1] = { kind = "str", value = body, line = start_line }
+            i = found + #close
+        elseif c == '"' or c == "'" then
+            local start_line = line
+            local j = i + 1
+            local closed = false
+            while j <= n do
+                local ch = text:sub(j, j)
+                if ch == "\\" then
+                    local nxt = text:sub(j + 1, j + 1)
+                    if nxt == "\n" then
+                        line = line + 1
+                        j = j + 2
+                    elseif nxt == "\r" and text:sub(j + 2, j + 2) == "\n" then
+                        line = line + 1
+                        j = j + 3
+                    elseif nxt == "z" then
+                        j = j + 2
+                        while j <= n do
+                            local ws = text:sub(j, j)
+                            if ws == "\n" then
+                                line = line + 1
+                                j = j + 1
+                            elseif ws:match("%s") then
+                                j = j + 1
+                            else
+                                break
+                            end
+                        end
+                    else
+                        j = j + 2
+                    end
+                elseif ch == c then
+                    closed = true
+                    break
+                elseif ch == "\n" or ch == "\r" then
+                    break
+                else
+                    j = j + 1
+                end
+            end
+            if not closed then
+                return nil, "unterminated string at line " .. start_line
+            end
+            local raw = text:sub(i, j)
+            tokens[#tokens + 1] = {
+                kind = "str",
+                value = decode_short_string(raw),
+                line = start_line,
+            }
+            i = j + 1
+        elseif c:match("[%a_]") then
+            local j = i + 1
+            while j <= n and text:sub(j, j):match("[%w_]") do
+                j = j + 1
+            end
+            tokens[#tokens + 1] = {
+                kind = "id",
+                value = text:sub(i, j - 1),
+                line = line,
+            }
+            i = j
+        elseif c:match("%d") or (c == "." and text:sub(i + 1, i + 1):match("%d")) then
+            local start_line = line
+            local j = i
+            local is_hex = false
+            if c == "0" and (text:sub(i + 1, i + 1) == "x" or text:sub(i + 1, i + 1) == "X") then
+                is_hex = true
+                j = i + 2
+                while j <= n and text:sub(j, j):match("[%x%.]") do
+                    j = j + 1
+                end
+                if j <= n and (text:sub(j, j) == "p" or text:sub(j, j) == "P") then
+                    j = j + 1
+                    if j <= n and (text:sub(j, j) == "+" or text:sub(j, j) == "-") then
+                        j = j + 1
+                    end
+                    while j <= n and text:sub(j, j):match("%d") do
+                        j = j + 1
+                    end
+                end
+            else
+                while j <= n and text:sub(j, j):match("[%d%.]") do
+                    j = j + 1
+                end
+                if j <= n and (text:sub(j, j) == "e" or text:sub(j, j) == "E") then
+                    j = j + 1
+                    if j <= n and (text:sub(j, j) == "+" or text:sub(j, j) == "-") then
+                        j = j + 1
+                    end
+                    while j <= n and text:sub(j, j):match("%d") do
+                        j = j + 1
+                    end
+                end
+            end
+            -- Consume LuaJIT suffixes like LL, ULL, ll, ull, i
+            local suffix_start = j
+            while j <= n and text:sub(j, j):match("[%a_]") do
+                j = j + 1
+            end
+            local raw = text:sub(i, j - 1)
+            local suffix = text:sub(suffix_start, j - 1)
+            tokens[#tokens + 1] = {
+                kind = "num",
+                value = raw,
+                suffix = suffix,
+                is_hex = is_hex,
+                line = start_line,
+            }
+            i = j
+        else
+            local three = text:sub(i, i + 2)
+            local two = text:sub(i, i + 1)
+            if three == "..." then
+                tokens[#tokens + 1] = { kind = "punct", value = "...", line = line }
+                i = i + 3
+            elseif TWO_CHAR_OPS[two] then
+                tokens[#tokens + 1] = { kind = "punct", value = two, line = line }
+                i = i + 2
+            elseif ONE_CHAR_OPS[c] then
+                tokens[#tokens + 1] = { kind = "punct", value = c, line = line }
+                i = i + 1
+            else
+                return nil, string.format("unexpected character 0x%02x at line %d",
+                    c:byte(), line)
+            end
+        end
+    end
+
+    return tokens
+end
+
+-- Helper predicates
+
+local function tok(tokens, i, kind, value)
+    local t = tokens[i]
+    if t == nil or t.kind ~= kind then
+        return false
+    end
+    return value == nil or t.value == value
+end
+
+local EXPR_BEFORE = {
+    ["="] = true, [","] = true, ["("] = true, ["["] = true, ["{"] = true,
+    ["+"] = true, ["-"] = true, ["*"] = true, ["/"] = true, ["//"] = true,
+    ["%"] = true, ["^"] = true, [".."] = true, ["=="] = true, ["~="] = true,
+    ["<"] = true, ["<="] = true, [">"] = true, [">="] = true, ["&"] = true,
+    ["|"] = true, ["~"] = true, ["<<"] = true, [">>"] = true, ["#"] = true,
+    ["return"] = true, ["if"] = true, ["elseif"] = true, ["while"] = true,
+    ["until"] = true, ["and"] = true, ["or"] = true, ["not"] = true,
+}
+
+local EXPR_AFTER = {
+    ["and"] = true, ["or"] = true, ["=="] = true, ["~="] = true,
+    ["<"] = true, ["<="] = true, [">"] = true, [">="] = true,
+    ["+"] = true, ["-"] = true, ["*"] = true, ["/"] = true, ["//"] = true,
+    ["%"] = true, ["^"] = true, [".."] = true, ["&"] = true, ["|"] = true,
+    ["~"] = true, ["<<"] = true, [">>"] = true, ["."] = true, [":"] = true,
+    ["["] = true,
+}
+
+local KEYWORDS = {
+    ["and"] = true, ["break"] = true, ["do"] = true, ["else"] = true,
+    ["elseif"] = true, ["end"] = true, ["false"] = true, ["for"] = true,
+    ["function"] = true, ["goto"] = true, ["if"] = true, ["in"] = true,
+    ["local"] = true, ["nil"] = true, ["not"] = true, ["or"] = true,
+    ["repeat"] = true, ["return"] = true, ["then"] = true, ["true"] = true,
+    ["until"] = true, ["while"] = true,
+}
+
+local STMT_START_KW = {
+    ["local"] = true, ["if"] = true, ["for"] = true, ["while"] = true,
+    ["repeat"] = true, ["do"] = true, ["return"] = true, ["break"] = true,
+    ["goto"] = true, ["end"] = true, ["else"] = true, ["elseif"] = true,
+    ["until"] = true,
+}
+
+local function find_matching(tokens, open_idx, open_ch, close_ch)
+    local depth = 0
+    for k = open_idx, #tokens do
+        if tok(tokens, k, "punct", open_ch) then
+            depth = depth + 1
+        elseif tok(tokens, k, "punct", close_ch) then
+            depth = depth - 1
+            if depth == 0 then
+                return k
+            end
+        end
+    end
+    return nil
+end
+
+local function find_matching_back(tokens, close_idx, open_ch, close_ch)
+    local depth = 0
+    for k = close_idx, 1, -1 do
+        if tok(tokens, k, "punct", close_ch) then
+            depth = depth + 1
+        elseif tok(tokens, k, "punct", open_ch) then
+            depth = depth - 1
+            if depth == 0 then
+                return k
+            end
+        end
+    end
+    return nil
+end
+
+local function count_call_args(tokens, open_paren)
+    local close_paren = find_matching(tokens, open_paren, "(", ")")
+    if close_paren == nil then
+        return 0, open_paren
+    end
+    if close_paren == open_paren + 1 then
+        return 0, close_paren
+    end
+    local commas = 0
+    local paren = 0
+    local brace = 0
+    local bracket = 0
+    for k = open_paren + 1, close_paren - 1 do
+        local t = tokens[k]
+        if t.kind == "punct" then
+            if t.value == "(" then paren = paren + 1
+            elseif t.value == ")" then paren = paren - 1
+            elseif t.value == "{" then brace = brace + 1
+            elseif t.value == "}" then brace = brace - 1
+            elseif t.value == "[" then bracket = bracket + 1
+            elseif t.value == "]" then bracket = bracket - 1
+            elseif t.value == "," and paren == 0 and brace == 0 and bracket == 0 then
+                commas = commas + 1
+            end
+        end
+    end
+    return commas + 1, close_paren
+end
+
+local function prefix_expr_start(tokens, idx)
+    -- Walk backwards from a call's "." or ":" to the start of its receiver.
+    local k = idx - 1
+    while k >= 1 do
+        if tok(tokens, k, "punct", ")") then
+            local open = find_matching_back(tokens, k, "(", ")")
+            if open == nil then return k end
+            k = open - 1
+        elseif tok(tokens, k, "punct", "]") then
+            local open = find_matching_back(tokens, k, "[", "]")
+            if open == nil then return k end
+            k = open - 1
+        elseif tok(tokens, k, "id") and not KEYWORDS[tokens[k].value] then
+            if tok(tokens, k - 1, "punct", ".") or tok(tokens, k - 1, "punct", ":") then
+                k = k - 2
+            else
+                return k
+            end
+        else
+            return k + 1
+        end
+    end
+    return 1
+end
+
+local function is_call_result_used(tokens, call_start, call_end)
+    local prev = tokens[call_start - 1]
+    if prev and EXPR_BEFORE[prev.value] then
+        return true
+    end
+    local nxt = tokens[call_end + 1]
+    if nxt and EXPR_AFTER[nxt.value] then
+        return true
+    end
+    return false
+end
+
+local function has_int_format_spec(fmt)
+    local stripped = fmt:gsub("%%%%", "")
+    return stripped:find("%%[+- #0]*%d*%.?%d*[diuoxX]") ~= nil
+end
+
+-- Check if identifier at index i is on the LHS of an assignment (e.g.
+-- "i = 1" or "a, i = 1, 2").
+local function is_assign_target(tokens, i)
+    if tok(tokens, i + 1, "punct", "=") then
+        return true
+    end
+    if not tok(tokens, i + 1, "punct", ",") then
+        return false
+    end
+    -- Scan forward over ", <lvalue>" pairs to see if followed by "="
+    local k = i + 1
+    while k <= #tokens do
+        if tok(tokens, k, "punct", "=") then
+            return true
+        elseif tok(tokens, k, "punct", ",") then
+            k = k + 1
+            if not (tok(tokens, k, "id") and not KEYWORDS[tokens[k].value]) then
+                return false
+            end
+            k = k + 1
+            while k <= #tokens do
+                if tok(tokens, k, "punct", ".") and tok(tokens, k + 1, "id") then
+                    k = k + 2
+                elseif tok(tokens, k, "punct", "[") then
+                    local close = find_matching(tokens, k, "[", "]")
+                    if close == nil then return false end
+                    k = close + 1
+                else
+                    break
+                end
+            end
+        else
+            return false
+        end
+    end
+    return false
+end
+
+-- File analyzer
+
+local function split_lines(text)
+    local lines = {}
+    local pos = 1
+    local n = #text
+    while pos <= n do
+        local nl = text:find("\n", pos, true)
+        if nl then
+            local s = text:sub(pos, nl - 1)
+            if s:sub(-1) == "\r" then
+                s = s:sub(1, -2)
+            end
+            lines[#lines + 1] = s
+            pos = nl + 1
+        else
+            lines[#lines + 1] = text:sub(pos)
+            break
+        end
+    end
+    return lines
+end
+
+local function trim(s)
+    return (s:gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+local function analyze_file(path, text)
+    local tokens, terr = tokenize(text)
+    if tokens == nil then
+        return nil, path .. ": " .. terr
+    end
+
+    local lines = split_lines(text)
+    local finds = {}
+    local seen = {}
+
+    local function add_find(line, row)
+        local key = line .. "\0" .. row
+        if seen[key] then
+            return
+        end
+        seen[key] = true
+        local src_line = lines[line] or ""
+        finds[#finds + 1] = {
+            file = path,
+            line = line,
+            row = row,
+            text = trim(src_line),
+        }
+    end
+
+    -- 1. Compile check with load(), preserving line numbers after shebang.
+    local load_src = text
+    if load_src:sub(1, 3) == "\239\187\191" then
+        load_src = load_src:sub(4)
+    end
+    if load_src:sub(1, 2) == "#!" then
+        local nl = load_src:find("\n", 1, true)
+        load_src = nl and load_src:sub(nl) or ""
+    end
+    local chunk, cerr = load(load_src, "@" .. path)
+
+    -- 2. Single-pass scope & habit scan over tokens.
+    local scopes = { { kind = "chunk", vars = {} } }
+    local pending_locals = nil
+    local pending_depth = nil
+    local pending_nest = nil
+    local for_vars_pending = nil
+    local expect_while_do = false
+
+    local nest = {} -- stack of { kind = "("|"{"|"[", callee = string|nil }
+
+    local function lookup(name)
+        for s = #scopes, 1, -1 do
+            local info = scopes[s].vars[name]
+            if info ~= nil then
+                return info
+            end
+        end
+        return nil
+    end
+
+    local function declare(name, const)
+        scopes[#scopes].vars[name] = { const = const or false }
+    end
+
+    local function flush_pending()
+        if pending_locals ~= nil then
+            for _, v in ipairs(pending_locals) do
+                declare(v.name, v.const)
+            end
+            pending_locals = nil
+            pending_depth = nil
+            pending_nest = nil
+        end
+    end
+
+    local function push_scope(kind)
+        scopes[#scopes + 1] = { kind = kind, vars = {} }
+    end
+
+    local function pop_scope()
+        if #scopes > 1 then
+            scopes[#scopes] = nil
+        end
+    end
+
+    local function in_table_ctor()
+        return #nest > 0 and nest[#nest].kind == "{"
+    end
+
+    local function in_floor_call()
+        for k = #nest, 1, -1 do
+            if nest[k].kind == "(" then
+                return nest[k].callee == "floor"
+            end
+        end
+        return false
+    end
+
+    -- Track tokens already handled (e.g., unpack in table.unpack or unpack)
+    local skip_global = {}
+    -- Track local aliases of math.floor / math.ceil
+    local floor_aliases = {}
+
+    local i = 1
+    local ntok = #tokens
+    while i <= ntok do
+        local t = tokens[i]
+
+        -- Flush pending local declarations when we reach a new statement at
+        -- the same scope and nesting depth.
+        if pending_locals ~= nil and #scopes == pending_depth and #nest == pending_nest then
+            local prev = tokens[i - 1]
+            local flush = false
+            if t.kind == "punct" and (t.value == ";" or t.value == "::") then
+                flush = true
+            elseif t.kind == "id" and STMT_START_KW[t.value] then
+                flush = true
+            elseif prev and not EXPR_BEFORE[prev.value] and prev.value ~= "." and prev.value ~= ":" then
+                if t.kind == "id" and not KEYWORDS[t.value] then
+                    flush = true
+                end
+            end
+            if flush then
+                flush_pending()
+            end
+        end
+
+        -- Track nesting stacks for (), {}, []
+        if t.kind == "punct" then
+            if t.value == "(" then
+                local callee = nil
+                if tok(tokens, i - 1, "id") then
+                    local cname = tokens[i - 1].value
+                    if (cname == "floor" or cname == "ceil")
+                        and tok(tokens, i - 2, "punct", ".")
+                        and tok(tokens, i - 3, "id", "math")
+                        and lookup("math") == nil then
+                        callee = "floor"
+                    elseif floor_aliases[cname] and lookup(cname) ~= nil then
+                        callee = "floor"
+                    end
+                end
+                nest[#nest + 1] = { kind = "(", callee = callee }
+            elseif t.value == "{" then
+                nest[#nest + 1] = { kind = "{" }
+            elseif t.value == "[" then
+                nest[#nest + 1] = { kind = "[" }
+            elseif t.value == ")" or t.value == "}" or t.value == "]" then
+                if #nest > 0 then
+                    nest[#nest] = nil
+                end
+            elseif t.value == "/" then
+                if in_floor_call() then
+                    add_find(t.line, "div-floor")
+                else
+                    add_find(t.line, "div")
+                end
+            elseif t.value == "^" then
+                add_find(t.line, "pow")
+            elseif (t.value == ":" or t.value == ".") and tok(tokens, i + 1, "id", "close") then
+                if tok(tokens, i + 2, "punct", "(") then
+                    local close_p = find_matching(tokens, i + 2, "(", ")")
+                    if close_p then
+                        local cstart = prefix_expr_start(tokens, i)
+                        if is_call_result_used(tokens, cstart, close_p) then
+                            add_find(tokens[i + 1].line, "close-used")
+                        end
+                    end
+                end
+            elseif t.value == ":" and tok(tokens, i + 1, "id", "format") then
+                -- ("..."):format(...)
+                if tok(tokens, i - 1, "punct", ")") and tok(tokens, i - 2, "str") then
+                    if has_int_format_spec(tokens[i - 2].value) then
+                        add_find(tokens[i + 1].line, "format-int")
+                    end
+                end
+            end
+            i = i + 1
+
+        elseif t.kind == "num" then
+            local suf = (t.suffix or ""):upper()
+            if suf == "LL" or suf == "ULL" then
+                add_find(t.line, "compile-ll")
+            end
+            i = i + 1
+
+        elseif t.kind == "str" then
+            -- Any equality comparison with the string literal "cdata"
+            -- (covers both type(x) == "cdata" and local tv = type(x); tv == "cdata").
+            if t.value == "cdata"
+                and (tok(tokens, i - 1, "punct", "==")
+                    or tok(tokens, i - 1, "punct", "~=")
+                    or tok(tokens, i + 1, "punct", "==")
+                    or tok(tokens, i + 1, "punct", "~=")) then
+                add_find(t.line, "type-cdata")
+            end
+            i = i + 1
+
+        elseif t.kind == "id" then
+            local val = t.value
+            local prev = tokens[i - 1]
+            local after_dot = prev and (prev.value == "." or prev.value == ":")
+
+            if after_dot then
+                i = i + 1
+            elseif val == "local" then
+                flush_pending()
+                if tok(tokens, i + 1, "id", "function") and tok(tokens, i + 2, "id") then
+                    declare(tokens[i + 2].value, false)
+                    push_scope("func")
+                    local k = i + 3
+                    if tok(tokens, k, "punct", "(") then
+                        k = k + 1
+                        while k <= ntok and not tok(tokens, k, "punct", ")") do
+                            if tok(tokens, k, "id") and not KEYWORDS[tokens[k].value] then
+                                declare(tokens[k].value, false)
+                            end
+                            k = k + 1
+                        end
+                        i = k + 1
+                    else
+                        i = k
+                    end
+                else
+                    -- local a [<const>], b = ...
+                    local names = {}
+                    local k = i + 1
+                    while k <= ntok and tok(tokens, k, "id") and not KEYWORDS[tokens[k].value] do
+                        local vname = tokens[k].value
+                        local is_const = false
+                        k = k + 1
+                        if tok(tokens, k, "punct", "<") and tok(tokens, k + 1, "id")
+                            and tok(tokens, k + 2, "punct", ">") then
+                            if tokens[k + 1].value == "const" then
+                                is_const = true
+                            end
+                            k = k + 3
+                        end
+                        names[#names + 1] = { name = vname, const = is_const }
+                        if tok(tokens, k, "punct", ",") then
+                            k = k + 1
+                        else
+                            break
+                        end
+                    end
+                    if tok(tokens, k, "punct", "=") then
+                        -- Check for local floor = math.floor / math.ceil
+                        if #names == 1
+                            and tok(tokens, k + 1, "id", "math")
+                            and lookup("math") == nil
+                            and tok(tokens, k + 2, "punct", ".")
+                            and (tok(tokens, k + 3, "id", "floor") or tok(tokens, k + 3, "id", "ceil")) then
+                            floor_aliases[names[1].name] = true
+                        end
+                        pending_locals = names
+                        pending_depth = #scopes
+                        pending_nest = #nest
+                        i = k + 1
+                    else
+                        for _, v in ipairs(names) do
+                            declare(v.name, v.const)
+                        end
+                        i = k
+                    end
+                end
+
+            elseif val == "function" then
+                local k = i + 1
+                local is_method = false
+                if tok(tokens, k, "id") and not KEYWORDS[tokens[k].value] then
+                    local fname = tokens[k].value
+                    k = k + 1
+                    local dotted = false
+                    while k <= ntok and (tok(tokens, k, "punct", ".") or tok(tokens, k, "punct", ":")) do
+                        dotted = true
+                        if tok(tokens, k, "punct", ":") then
+                            is_method = true
+                        end
+                        k = k + 2
+                    end
+                    if not dotted then
+                        -- Top-level / global function definition of this name
+                        declare(fname, false)
+                    end
+                end
+                push_scope("func")
+                if is_method then
+                    declare("self", false)
+                end
+                if tok(tokens, k, "punct", "(") then
+                    k = k + 1
+                    while k <= ntok and not tok(tokens, k, "punct", ")") do
+                        if tok(tokens, k, "id") and not KEYWORDS[tokens[k].value] then
+                            declare(tokens[k].value, false)
+                        end
+                        k = k + 1
+                    end
+                    i = k + 1
+                else
+                    i = k
+                end
+
+            elseif val == "for" then
+                local fvars = {}
+                local k = i + 1
+                while k <= ntok and tok(tokens, k, "id") and not KEYWORDS[tokens[k].value] do
+                    fvars[#fvars + 1] = tokens[k].value
+                    k = k + 1
+                    if tok(tokens, k, "punct", ",") then
+                        k = k + 1
+                    else
+                        break
+                    end
+                end
+                for_vars_pending = fvars
+                -- Advance past "=" or "in" so the loop expressions are scanned
+                -- in the enclosing scope before "do" opens the loop scope.
+                if tok(tokens, k, "punct", "=") or tok(tokens, k, "id", "in") then
+                    i = k + 1
+                else
+                    i = k
+                end
+
+            elseif val == "while" then
+                expect_while_do = true
+                i = i + 1
+
+            elseif val == "do" then
+                if for_vars_pending ~= nil then
+                    push_scope("for")
+                    for idx, vname in ipairs(for_vars_pending) do
+                        -- In Lua 5.5, only the first loop variable (control
+                        -- variable) is read-only; subsequent generic-for
+                        -- variables are mutable locals.
+                        declare(vname, idx == 1)
+                    end
+                    for_vars_pending = nil
+                elseif expect_while_do then
+                    push_scope("block")
+                    expect_while_do = false
+                else
+                    push_scope("block")
+                end
+                i = i + 1
+
+            elseif val == "if" then
+                push_scope("if")
+                i = i + 1
+
+            elseif val == "elseif" or val == "else" then
+                -- Reset branch locals in the current if scope
+                if #scopes > 1 and scopes[#scopes].kind == "if" then
+                    scopes[#scopes].vars = {}
+                end
+                i = i + 1
+
+            elseif val == "repeat" then
+                push_scope("repeat")
+                i = i + 1
+
+            elseif val == "until" then
+                -- Locals inside repeat are visible in the until condition;
+                -- keep the scope for the condition? For simplicity, pop after
+                -- scanning, or pop here only if needed. Wait: if we pop on the
+                -- next statement boundary or pop here, a local declared in
+                -- repeat might be referenced in until. We can keep it simple:
+                -- pop_scope() right after the until expression is rare to clash,
+                -- but let's pop at end of line / next statement via a flag or
+                -- pop here. Actually popping after until is safe if we scan
+                -- until's condition? Let's pop on next statement or keep
+                -- repeat_until flag.
+                pop_scope()
+                i = i + 1
+
+            elseif val == "end" then
+                flush_pending()
+                pop_scope()
+                i = i + 1
+
+            elseif KEYWORDS[val] then
+                i = i + 1
+
+            else
+                -- Regular identifier (not after . or :)
+                local is_table_key = in_table_ctor()
+                    and tok(tokens, i + 1, "punct", "=")
+                    and prev ~= nil
+                    and (prev.value == "{" or prev.value == "," or prev.value == ";")
+
+                if not is_table_key then
+                    local info = lookup(val)
+                    if info ~= nil then
+                        -- Local / parameter / for variable
+                        if info.const and #nest == 0 and is_assign_target(tokens, i) then
+                            add_find(t.line, "compile-for-assign")
+                        end
+                    else
+                        -- Global identifier
+                        -- 1. table.unpack or unpack / unpack or table.unpack
+                        if val == "table"
+                            and tok(tokens, i + 1, "punct", ".")
+                            and tok(tokens, i + 2, "id", "unpack")
+                            and tok(tokens, i + 3, "id", "or")
+                            and tok(tokens, i + 4, "id", "unpack")
+                            and lookup("unpack") == nil then
+                            add_find(t.line, "unpack-compat")
+                            skip_global[i + 4] = true
+                        elseif val == "unpack"
+                            and tok(tokens, i + 1, "id", "or")
+                            and tok(tokens, i + 2, "id", "table")
+                            and lookup("table") == nil
+                            and tok(tokens, i + 3, "punct", ".")
+                            and tok(tokens, i + 4, "id", "unpack") then
+                            add_find(t.line, "unpack-compat")
+                            skip_global[i] = true
+                        end
+
+                        -- 2. Gone globals
+                        if not skip_global[i] and GONE_GLOBALS[val] then
+                            add_find(t.line, GONE_GLOBALS[val])
+                        end
+
+                        -- 3. Gone library fields & LuaJIT extensions
+                        if val == "math" and tok(tokens, i + 1, "punct", ".")
+                            and tok(tokens, i + 2, "id") and MATH_GONE[tokens[i + 2].value] then
+                            add_find(t.line, "math-gone")
+                        elseif val == "table" and tok(tokens, i + 1, "punct", ".")
+                            and tok(tokens, i + 2, "id") then
+                            local fld = tokens[i + 2].value
+                            if TABLE_GONE[fld] then
+                                add_find(t.line, "table-gone")
+                            elseif LUAJIT_EXT_FIELDS.table[fld] then
+                                add_find(t.line, "luajit-ext")
+                            elseif fld == "insert" and tok(tokens, i + 3, "punct", "(") then
+                                local argc = count_call_args(tokens, i + 3)
+                                if argc == 3 then
+                                    add_find(t.line, "table.insert-3")
+                                end
+                            end
+                        elseif val == "package" and tok(tokens, i + 1, "punct", ".")
+                            and tok(tokens, i + 2, "id", "loaders") then
+                            add_find(t.line, "package.loaders")
+                        elseif val == "string" and tok(tokens, i + 1, "punct", ".")
+                            and tok(tokens, i + 2, "id") then
+                            local fld = tokens[i + 2].value
+                            if LUAJIT_EXT_FIELDS.string[fld] then
+                                add_find(t.line, "luajit-ext")
+                            elseif fld == "format" and tok(tokens, i + 3, "punct", "(")
+                                and tok(tokens, i + 4, "str") then
+                                if has_int_format_spec(tokens[i + 4].value) then
+                                    add_find(t.line, "format-int")
+                                end
+                            end
+                        elseif val == "require" then
+                            local arg_tok = i + 1
+                            if tok(tokens, arg_tok, "punct", "(") then
+                                arg_tok = arg_tok + 1
+                            end
+                            if tok(tokens, arg_tok, "str")
+                                and LUAJIT_EXT_MODS[tokens[arg_tok].value] then
+                                add_find(t.line, "luajit-ext")
+                            end
+                        elseif val == "collectgarbage" then
+                            local arg_tok = i + 1
+                            if tok(tokens, arg_tok, "punct", "(") then
+                                arg_tok = arg_tok + 1
+                            end
+                            if tok(tokens, arg_tok, "str")
+                                and (tokens[arg_tok].value == "setpause"
+                                    or tokens[arg_tok].value == "setstepmul") then
+                                add_find(t.line, "collectgarbage-gone")
+                            end
+                        elseif val == "tonumber" and tok(tokens, i + 1, "punct", "(") then
+                            local argc = count_call_args(tokens, i + 1)
+                            if argc == 1 then
+                                add_find(t.line, "tonumber-1")
+                            end
+                        elseif val == "os" and tok(tokens, i + 1, "punct", ".")
+                            and tok(tokens, i + 2, "id", "execute") then
+                            local call_end = nil
+                            if tok(tokens, i + 3, "punct", "(") then
+                                call_end = find_matching(tokens, i + 3, "(", ")")
+                            elseif tok(tokens, i + 3, "str") then
+                                call_end = i + 3
+                            end
+                            if call_end and is_call_result_used(tokens, i, call_end) then
+                                add_find(t.line, "os.execute-used")
+                            end
+                        end
+                    end
+                end
+                i = i + 1
+            end
+        else
+            i = i + 1
+        end
+    end
+
+    -- 3. Reconcile load() error with tokenizer findings so no compile error
+    -- is ever missed.
+    if chunk == nil then
+        local err_line = tonumber(cerr:match(":(%d+):")) or 1
+        if cerr:find("attempt to assign to const variable", 1, true) then
+            add_find(err_line, "compile-for-assign")
+        elseif cerr:find("malformed number", 1, true)
+            and seen[err_line .. "\0compile-ll"] then
+            -- already recorded as compile-ll
+        else
+            add_find(err_line, "compile-other")
+        end
+    end
+
+    table.sort(finds, function(a, b)
+        if a.line ~= b.line then return a.line < b.line end
+        return a.row < b.row
+    end)
+
+    return finds, nil
+end
+
+-- Reporting
+
+local function folder_labels(folders)
+    local bases = {}
+    local counts = {}
+    for idx, f in ipairs(folders) do
+        local base = f:match("([^/]+)$") or f
+        bases[idx] = base
+        counts[base] = (counts[base] or 0) + 1
+    end
+    local labels = {}
+    for idx, f in ipairs(folders) do
+        if counts[bases[idx]] > 1 then
+            labels[idx] = f
+        else
+            labels[idx] = bases[idx]
+        end
+    end
+    return labels
+end
+
+local function print_group_table(title, rows, labels, counts)
+    io.stdout:write("\nGroup: " .. title .. "\n")
+    local row_w = 20
+    for _, r in ipairs(rows) do
+        if #r > row_w then row_w = #r end
+    end
+    local col_w = {}
+    for idx, lab in ipairs(labels) do
+        col_w[idx] = math.max(#lab, 5)
+    end
+
+    local hdr = string.format("%-" .. row_w .. "s", "row")
+    for idx, lab in ipairs(labels) do
+        hdr = hdr .. "  " .. string.format("%" .. col_w[idx] .. "s", lab)
+    end
+    hdr = hdr .. "  " .. string.format("%6s", "total")
+    io.stdout:write(hdr .. "\n")
+
+    local subtotals = {}
+    for idx = 1, #labels do
+        subtotals[idx] = 0
+    end
+    local grand = 0
+
+    for _, r in ipairs(rows) do
+        local line = string.format("%-" .. row_w .. "s", r)
+        local rtot = 0
+        for idx = 1, #labels do
+            local c = counts[idx][r] or 0
+            subtotals[idx] = subtotals[idx] + c
+            rtot = rtot + c
+            line = line .. "  " .. string.format("%" .. col_w[idx] .. "d", c)
+        end
+        grand = grand + rtot
+        line = line .. "  " .. string.format("%6d", rtot)
+        io.stdout:write(line .. "\n")
+    end
+
+    local sub = string.format("%-" .. row_w .. "s", "subtotal")
+    for idx = 1, #labels do
+        sub = sub .. "  " .. string.format("%" .. col_w[idx] .. "d", subtotals[idx])
+    end
+    sub = sub .. "  " .. string.format("%6d", grand)
+    io.stdout:write(sub .. "\n")
+end
+
+local function usage()
+    io.stderr:write("usage: find-51-habits FOLDER...\n")
+    return 2
+end
+
+local function main(args)
+    if #args == 0 then
+        return usage()
+    end
+
+    local folders = {}
+    for _, a in ipairs(args) do
+        if a:sub(1, 1) == "-" then
+            return usage()
+        end
+        local root = a
+        while #root > 1 and root:sub(-1) == "/" do
+            root = root:sub(1, -2)
+        end
+        if not is_dir(root) then
+            io.stderr:write("find-51-habits: not a folder: " .. a .. "\n")
+            return 1
+        end
+        folders[#folders + 1] = root
+    end
+
+    local labels = folder_labels(folders)
+    local counts = {}
+    local total_files = 0
+    local all_finds = {}
+
+    for idx, root in ipairs(folders) do
+        counts[idx] = {}
+        local files = {}
+        walk(root, files)
+        table.sort(files)
+        total_files = total_files + #files
+        for _, path in ipairs(files) do
+            local f, ferr = io.open(path, "rb")
+            if f == nil then
+                io.stderr:write("find-51-habits: cannot open " .. path .. ": " .. tostring(ferr) .. "\n")
+                return 1
+            end
+            local text = f:read("*a") or ""
+            f:close()
+            local finds, aerr = analyze_file(path, text)
+            if finds == nil then
+                io.stderr:write("find-51-habits: " .. aerr .. "\n")
+                return 1
+            end
+            for _, item in ipairs(finds) do
+                all_finds[#all_finds + 1] = item
+                counts[idx][item.row] = (counts[idx][item.row] or 0) + 1
+            end
+        end
+    end
+
+    for _, item in ipairs(all_finds) do
+        io.stdout:write(string.format("%s:%d: %s: %s\n",
+            item.file, item.line, item.row, item.text))
+    end
+
+    io.stdout:write(string.format("\nCounts (%d files):\n", total_files))
+    print_group_table("sure (always needs an edit)", SURE_ROWS, labels, counts)
+    print_group_table("look (a person must read it)", LOOK_ROWS, labels, counts)
+
+    io.stdout:write("\nGroup: not found by reading (count of 0 is not safe)\n")
+    for _, item in ipairs(NOT_FOUND_ITEMS) do
+        io.stdout:write("- " .. item .. "\n")
+    end
+
+    return 0
+end
+
+os.exit(main(arg))

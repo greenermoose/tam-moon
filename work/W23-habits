@@ -1,0 +1,37 @@
+W23 HABITS
+
+Date: 2026-12-16
+AI harness: Antigravity
+AI model: gemini-4-neon
+Commits: the one with this file
+
+DONE
+
+  - Wrote tools/find-51-habits in Lua 5.5 with a strict tokenizer, lexical
+    scope tracking, load() compile checking, and deterministic grouped output
+    (sure, look, and not found by reading) (0.5.3).
+  - Wrote tests/tools/habits.lua (133 checks covering every row's positive
+    and negative cases, scope shadowing, multiple for-variable assignments,
+    tokenizer edge cases, and directory walking) and added the "Habits tool"
+    stage to Makefile after "FFI".
+  - Ran the tool over git-archive copies of all 13 neighbouring repositories
+    (403 Lua files), ran all four P06 step 13 verification checks, and
+    recorded the results in reviews/R9-habits.md.
+  - Fixed the f8f8288 FFI-with-sanitizers regression on Fred's request by
+    bounding ASan's quarantine in Makefile's "FFI with sanitizers" stage
+    so tests/ffi/r1.lua's VmRSS leak check matches stock Lua 5.5.
+
+FAILED
+
+  - The first draft of tools/find-51-habits had two false-positive bugs in
+    compile-for-assign: table constructor values like { src = src, lines = ... }
+    were misread as multi-assignments, and the second variable of a generic
+    for loop (which is mutable in Lua 5.5) was marked const. Check 3 caught
+    both; both were fixed and covered by regression tests.
+  - The first draft only matched direct type(x) == "cdata" and missed three
+    JSON encoders comparing a local tv == "cdata". Check 4 (via grep -w)
+    caught them; type-cdata was broadened to any == / ~= "cdata".
+
+HANDOFF
+
+  - P06 step 14 (reviews/R10-migration.md, 0.6.0) comes next.

@@ -3,7 +3,7 @@
 `tam-moon` is Lua 5.5 with a just-in-time compiler, so that Tamlinux
 scripts use one Lua version and run faster than under plain `lua`.
 
-- **Current version:** `0.5.2` (branch `dev`)
+- **Current version:** `0.5.3` (branch `dev`)
 - **Progress:** 5 of 7 phases done.
 - **Versioning:** each phase ends at a minor version; patch versions are
   fixes and steps inside a phase.
@@ -77,7 +77,7 @@ scripts use one Lua version and run faster than under plain `lua`.
 | Version | Milestone | Status |
 | --- | --- | --- |
 | **0.5.2** | The pilot: scripts ported and timed ([R7](reviews/R7-pilot.md)) | Done (2026-12-16) |
-| **0.5.3** | How much needs changing in all the scripts | Planned |
+| **0.5.3** | How much needs changing in all the scripts ([R9](reviews/R9-habits.md)) | Done (2026-12-16) |
 | **0.6.0** | The migration report, for Fred to decide on | Planned |
 
 ### Phase PH07: FFI speed (0.7.0) — [P09-ffi-speed.md](plans/P09-ffi-speed.md)

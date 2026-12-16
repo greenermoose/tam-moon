@@ -3,12 +3,12 @@ WHATNOW
 What tam-moon is doing now and what comes next. Read this first; revise
 it at the end of every session (work/README-work).
 
-Updated: 2026-12-16, with W22
+Updated: 2026-12-16, with W23
 
 
 STATE
 
-  Version 0.5.2 on dev. PH01 to PH05 are done: the compiler, the ffi
+  Version 0.5.3 on dev. PH01 to PH05 are done: the compiler, the ffi
   and bit modules, and the bit shortcuts. arch/jit.md and arch/ffi.md
   describe them, and the records W5 to W19 say how they came about.
 
@@ -30,14 +30,18 @@ STATE
   Review R8 (W22) repeated step 12 and accepts it. FFI is 5 to 9% of
   that build. Ten rows were added to the table in P06.
 
+  P06 step 13 (W23, reviews/R9-habits.md) is done. tools/find-51-habits
+  scanned 403 Lua files across 13 archived repositories: 389 compile,
+  13 assign to a for control variable (14 sites), 1 uses LL literals
+  (2 sites), 79 sure sites across 51 files, and 1,512 look sites
+  (estimated ~95-110 total edits plus runtime-only checks).
+
   Steps 8 and 9 of P05 stay deferred.
 
 
 NEXT
 
-  1. P06, step 13: find-51-habits (0.5.3). The plan has the detail and
-     plans/P08-prompts.md the prompt. 389 of 403 files compile.
-     Then step 14, the migration report (0.6.0).
+  1. P06, step 14: the migration report, reviews/R10-migration.md (0.6.0).
   2. P09, steps 15 to 19: FFI speed. Begin with the benchmarks.
 
   The prompt for later steps is in plans/P08-prompts.md.

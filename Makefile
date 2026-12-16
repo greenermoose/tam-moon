@@ -124,6 +124,7 @@ _test:
 	+@$(RUN_STAGE) "C calls and callbacks" sh -c '$(MAKE) --no-print-directory $(B)/ffi/x64test && $(B)/ffi/x64test'
 	@$(RUN_STAGE) "FFI test library" $(MAKE) --no-print-directory $(B)/ffi/testlib.so
 	@$(RUN_STAGE) "FFI" env TMF_TESTLIB=$(CURDIR)/$(B)/ffi/testlib.so sh tests/ffi/run.sh $(B)/tam-moon
+	@$(RUN_STAGE) "Habits tool" $(B)/tam-moon tests/tools/habits.lua $(B)/tam-moon
 	@$(RUN_STAGE) "Compare JIT modes" env SKIP=$(SLOW) sh tests/compare.sh $(B)/tam-moon tests/programs tests/luna
 
 # ltests.h turns on Lua's assertions and internal test library, and moves
@@ -150,7 +151,10 @@ _sanitize:
 	+@$(RUN_STAGE) "Sanitizers, C calls and callbacks" sh -c '$(MAKE) --no-print-directory B=build/san OPT="$(CHECK_OPT)" EXTRA="$(SAN)" build/san/ffi/x64test && build/san/ffi/x64test'
 	@$(RUN_STAGE) "Sanitizers, compare JIT modes" env ASAN_OPTIONS=allocator_may_return_null=1:log_path=$(CURDIR)/build/san/asan SKIP="$(SAN_SKIP)" sh tests/compare.sh build/san/tam-moon tests/programs tests/luna
 	@$(RUN_STAGE) "FFI test library" $(MAKE) --no-print-directory build/ffi/testlib.so
-	@$(RUN_STAGE) "FFI with sanitizers" env TMF_TESTLIB=$(CURDIR)/build/ffi/testlib.so sh tests/ffi/run.sh build/san/tam-moon
+	# Bound ASan's freed-chunk quarantine so tests/ffi/r1.lua's VmRSS
+	# leak check sees released memory instead of 100+ MB of quarantined
+	# allocations; LeakSanitizer still checks for real leaks at exit.
+	@$(RUN_STAGE) "FFI with sanitizers" env ASAN_OPTIONS=quarantine_size_mb=1:thread_local_quarantine_size_kb=256 TMF_TESTLIB=$(CURDIR)/build/ffi/testlib.so sh tests/ffi/run.sh build/san/tam-moon
 
 bench:
 	+@$(RUN_SESSION) "tam-moon: bench" $(MAKE) --no-print-directory _bench
