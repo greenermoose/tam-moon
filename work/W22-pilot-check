@@ -1,0 +1,33 @@
+W22 PILOT CHECK AND THE STEP 13 PLAN
+
+Date: 2026-12-16
+AI harness: Claude Code 2.1.348
+AI model: claude-opus-5-5
+Commits: the one with this file
+Continues: W21
+
+GUIDANCE
+
+  Fred: "Check the work done in the tam-moon repo. If it looks good,
+  prepare a plan and prompt for an agent to do the next work slice."
+
+DONE
+
+  - Repeated step 12 of P06 from the commits R7 names and accepted it:
+    R8. make test, make sanitize and idol-check pass.
+  - Compared about 50 expressions in LuaJIT and tam-moon and added the
+    missing differences to the table in P06.
+  - Wrote out step 13 of P06 and its prompt in P08. The migration report
+    of step 14 becomes R10, because R8 and R9 are taken.
+  - Corrected the roadmap and the list of reviews.
+
+FAILED
+
+  - Keeping every build's output filled the scratch disk quota. Later
+    runs failed and were not used, except one profile that R8 marks.
+
+HANDOFF
+
+  - Step 13 is next, then step 14, where Claude reviews and Fred decides.
+  - Step 14 should ask whether PH07 (FFI speed) still comes next, because
+    the pilot spends little time in FFI.

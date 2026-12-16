@@ -3,7 +3,7 @@
 `tam-moon` is Lua 5.5 with a just-in-time compiler, so that Tamlinux
 scripts use one Lua version and run faster than under plain `lua`.
 
-- **Current version:** `0.5.1` (branch `dev`)
+- **Current version:** `0.5.2` (branch `dev`)
 - **Progress:** 5 of 7 phases done.
 - **Versioning:** each phase ends at a minor version; patch versions are
   fixes and steps inside a phase.
@@ -17,7 +17,7 @@ scripts use one Lua version and run faster than under plain `lua`.
 | **PH03** | 0.3.0 | Complete the baseline JIT | [P03-baseline-jit.md](plans/P03-baseline-jit.md) | Done (2026-12-15) |
 | **PH04** | 0.4.0 | FFI library and `bit` module | [P04-ffi.md](plans/P04-ffi.md) | Done (2026-12-15) |
 | **PH05** | 0.5.0 | Speed up what real scripts need | [P05-fast-paths.md](plans/P05-fast-paths.md) | Done (2026-12-16) |
-| **PH06** | 0.6.0 | Run two real scripts and compare with LuaJIT | [P06-migration-pilot.md](plans/P06-migration-pilot.md) | Planned |
+| **PH06** | 0.6.0 | Run two real scripts and compare with LuaJIT | [P06-migration-pilot.md](plans/P06-migration-pilot.md) | In progress |
 | **PH07** | 0.7.0 | Make C calls and cdata access fast | [P09-ffi-speed.md](plans/P09-ffi-speed.md) | Planned |
 
 ## Decided
@@ -76,7 +76,9 @@ scripts use one Lua version and run faster than under plain `lua`.
 
 | Version | Milestone | Status |
 | --- | --- | --- |
-| **0.6.0** | One pure-Lua and one FFI script ported and timed | Planned |
+| **0.5.2** | The pilot: scripts ported and timed ([R7](reviews/R7-pilot.md)) | Done (2026-12-16) |
+| **0.5.3** | How much needs changing in all the scripts | Planned |
+| **0.6.0** | The migration report, for Fred to decide on | Planned |
 
 ### Phase PH07: FFI speed (0.7.0) — [P09-ffi-speed.md](plans/P09-ffi-speed.md)
 

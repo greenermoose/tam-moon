@@ -20,25 +20,32 @@ and the plan's name.
     you will add or change and the tests you will write. When you finish,
     commit and end with the report that the working rules describe.
 
-## The next step: the pilot
+## The next step: the size of the job
 
     Work in the tam-moon repository, in its existing clone on branch dev.
     tam-moon is Lua 5.5 with a JIT, meant to replace LuaJIT for Tamlinux
     scripts. Read ../AGENTS.md, plans/P07-working-rules.md and
-    plans/P06-migration-pilot.md in full, then work/WHATNOW and
-    reviews/R5-profiles.md and reviews/R6-step-11.md. Do step 12 of P06
-    and nothing else.
+    plans/P06-migration-pilot.md in full, then work/WHATNOW,
+    reviews/R8-pilot-check.md and, for how a tool here is written,
+    tools/collect-cdefs. Do step 13 of P06 and nothing else.
 
-    This step ports and measures scripts in scratch copies. Change no
-    code in src/ and nothing in any other repository. Follow the working
-    rules, including what you must not edit and when to stop. If you use
-    the plan's numbers, measure them again first.
+    This step writes a tool that reads Lua files and counts what must
+    change for Lua 5.5. Change no code in src/ and nothing in any other
+    repository; the tool reads copies made with git archive in your
+    scratch folder. Follow the working rules, including what you must not
+    edit and when to stop. The one Makefile change allowed is the new
+    test stage that the plan names.
 
-    Before you start, list the files you will add or change and the
-    scratch folders you will use. When you finish, record the results in
-    reviews/R7-pilot.md, commit to dev without pushing, and end with the
+    Before you write code, list the files you will add or change, the
+    rows in each of the three groups, and the tests. Write the tests
+    first. A wrong count is worse than no count: if a check in the plan
+    shows the tool is wrong, fix the tool, not the check.
+
+    When you finish, record the results in reviews/R9-habits.md, add its
+    line to reviews/README-reviews, set the version in VERSION and
+    ROADMAP.md to 0.5.3, commit to dev without pushing, and end with the
     report that the working rules describe. Then stop. Do not start
-    step 13.
+    step 14.
 
 ## Continue a step that was not finished
 

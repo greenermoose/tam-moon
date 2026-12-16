@@ -3,7 +3,7 @@ WHATNOW
 What tam-moon is doing now and what comes next. Read this first; revise
 it at the end of every session (work/README-work).
 
-Updated: 2026-12-16, with W21
+Updated: 2026-12-16, with W22
 
 
 STATE
@@ -27,14 +27,17 @@ STATE
   the Lua authors made after 5.5.1 (bugs/B1); UPSTREAM.md lists them
   and seven smaller commits not taken.
 
+  Review R8 (W22) repeated step 12 and accepts it. FFI is 5 to 9% of
+  that build. Ten rows were added to the table in P06.
+
   Steps 8 and 9 of P05 stay deferred.
 
 
 NEXT
 
-  1. P06, steps 13 and 14: find-51-habits (0.5.3) and the migration
-     report (0.6.0). R6 has a first count for step 13: 389 of 403
-     files compile.
+  1. P06, step 13: find-51-habits (0.5.3). The plan has the detail and
+     plans/P08-prompts.md the prompt. 389 of 403 files compile.
+     Then step 14, the migration report (0.6.0).
   2. P09, steps 15 to 19: FFI speed. Begin with the benchmarks.
 
   The prompt for later steps is in plans/P08-prompts.md.

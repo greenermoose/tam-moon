@@ -67,6 +67,8 @@ IN THIS REPOSITORY
   R5-profiles.md       profiles of three real scripts (step 7 of P05)
   R6-step-11.md        steps 10 and 11 of P05, and readiness to replace
                        LuaJIT
+  R7-pilot.md          the pilot's results (step 12 of P06)
+  R8-pilot-check.md    a check of R7
 
   Add one line per review: its file name and
   what it reviewed.

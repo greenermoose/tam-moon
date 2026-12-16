@@ -28,6 +28,16 @@ changed. Scripts are ported in scratch copies only.
 | `if ptr then` for a NULL pointer is true | `nil`, so it is false |
 | a NULL pointer stored in a table keeps its place | the place is empty |
 | `type(x) == "cdata"` | `"userdata"` |
+| `0.1 + 0.2` prints `0.3` | `0.30000000000000004`; use `string.format` |
+| `tonumber("0xffffffffffffffff")` is `1.8e19` | `-1` |
+| `5 % 0` is NaN | an error |
+| `("x"):rep(1.5)` and other fractions are cut to whole numbers | an error |
+| `table.insert(t, i, x)` and `table.remove(t, i)` take any `i` | an error outside the list |
+| `math.pow`, `log10`, `cosh`, `sinh`, `tanh`; `table.maxn`, `getn` | gone |
+| `module`, `newproxy`, `gcinfo`, `package.loaders` | gone; `package.searchers` |
+| `jit.os`, `jit.arch`; `table.new`, `table.clear`, `string.buffer` | not there |
+| `collectgarbage("setpause")`, `("setstepmul")` | an error |
+| an unknown escape such as `"\d"` is allowed | an error when compiling |
 
 Check a row with a one-line script in both runtimes before you rely on it.
 
@@ -89,28 +99,88 @@ Done when all of that is recorded, and `make test`, `make sanitize` and
 
 Status: not started.
 
-Write `tools/find-51-habits` (Lua 5.5). Given folders, it lists each place
-in Lua files that matches a row of the table above, with file and line,
-and a count per folder and row. It only reads. It must skip comments and
-strings, so write a small tokenizer; do not match on raw text.
+Write `tools/find-51-habits` in Lua 5.5 and run it over the neighbouring
+repositories. It only reads. Change nothing in `src/`.
 
-Run it over the neighbouring `tam-*` repositories. Check 30 random finds
-by hand and report how many were wrong. Then try `tam-moon`'s `load` on
-each Lua file without running it, and list those that fail to compile.
+**What it does.** `tam-moon tools/find-51-habits FOLDER...` looks at each Lua
+file under the folders: every `*.lua` file, and every executable file with
+no suffix whose `#!` line names Lua. It skips `.git` and symbolic links. For
+each find it prints `file:line: row: text`, then a table of counts per
+folder and row. The output is the same on every run.
 
-R6 found 14 of 403 tracked files that do not compile: 13 assign to a `for`
-variable and one uses an `LL` number. Explain any difference from that.
+Each row belongs to one of three groups, and the output says which:
+
+- **sure**: always needs an edit. The file does not compile, or it uses a
+  name that is gone: `unpack`, `loadstring`, `setfenv`, `getfenv`, the
+  global `bit`, and the rows marked "gone" or "not there".
+- **look**: a person must read it. `/`, `^`, `%d` in a format, `tonumber`
+  with one argument, `os.execute` and `close` with a result that is used,
+  `table.insert` with three arguments, `type(x)` compared with `"cdata"`.
+- **not found by reading**: a NULL pointer as a condition or in a table,
+  integers that wrap, digits printed for a float. The tool cannot find
+  these. List them once, under the counts, so nobody takes a count of zero
+  as safe.
+
+Split `look` by how likely a change is, where that is cheap: a `/` inside
+`math.floor(...)` is harmless.
+
+**How to read the code.** Write a small tokenizer; do not match on raw text.
+Do not reuse the one in `tools/collect-cdefs` as it is: at a string it
+cannot decode it drops the rest of the file without a word, and it splits
+`1e-5`. Yours reports a file it cannot read to the end and exits with an
+error. A name counts only when it is used as a global: not after `.` or
+`:`, not a table key, not a local, parameter or function of that name.
+`local unpack = table.unpack or unpack` already works, so count it apart.
+
+**Compile.** Try `load` on each file, without running it. Remove the `#!`
+line but keep its newline, so line numbers stay right. `load` stops at the
+first error, so for a file that assigns to a `for` variable, look for more
+after that: correct a copy in memory or find them with the tokenizer.
+
+**Test.** Add `tests/tools/habits.lua` with small sources written in the
+file: each row once as a find, and once in a comment, a string, a long
+string and as a field name, where it must not be found. Add a stage for it
+to `_test` in the `Makefile`, after "FFI". Change no other stage.
+
+**Run it.** Other sessions edit the neighbouring clones, so do not read
+their working files. Make a copy of each with `git archive HEAD` in the
+scratch folder and note its commit. Leave out `tam-moon`, whose tests are
+Lua's own. R8 found 403 files in 13 repositories this way: libtam,
+tam-alot, tam-bud, tam-clam, tam-dump, tam-edit, tam-glot, tam-hide,
+tam-idol, tam-keys, tam-pane, tam-stem and tam-twig.
+
+**Check the results.**
+
+1. Wrong finds: take 40 finds by a fixed random seed, at least two from each
+   row that has any. Read each in its file. Report how many were wrong, for
+   `sure` and `look` apart. Fix the tool if a kind of mistake repeats, then
+   take 40 new ones.
+2. Missed finds: for each name in `sure`, compare the tool's count with
+   `grep -w`, and explain every difference.
+3. Compiling: R8 has 389 of 403 files that compile, thirteen that assign to
+   a `for` variable and one with an `LL` number. Explain any difference.
+4. Of the `look` finds, read all for `os.execute`, `close` and `"cdata"`,
+   and 20 for `/`. Say how many really need an edit.
+
+**Record** it in `reviews/R9-habits.md`: commits, counts per repository and
+row, the results of the four checks, and an estimate of how many places
+need an edit. Put the list of finds nowhere in the repository.
+
+Done when that is recorded, `make test`, `make sanitize` and `idol-check`
+pass, and `VERSION` is 0.5.3. `make bench` is not needed.
 
 ## Step 14: the report (version 0.6.0)
 
 Status: not started.
 
-`reviews/R8-migration.md`, at most two pages, for Fred:
+`reviews/R10-migration.md`, at most two pages, for Fred:
 
 - the times, in one table, and what a person would notice;
 - what worked without changes and what needed edits;
 - the size of the whole job, from step 13;
-- risks, and what is still missing;
+- risks, and what is still missing, with the differences no tool finds;
+- whether PH07 is still the right next phase: FFI is 5 to 9% of the corpus
+  build (R7, R8), and the rest of the gap is in calls, strings and memory;
 - anything slower under tam-moon than under LuaJIT, stated first.
 
 Do not recommend a date, and do not start the migration.
