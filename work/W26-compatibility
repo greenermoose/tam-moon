@@ -1,0 +1,91 @@
+W26 STOCK LUA 5.5 COMPATIBILITY SUITE (P10 STEP 20)
+
+Date: 2026-12-16
+AI harness: Antigravity 1.5.32
+AI model: gemini-4-neon
+
+GUIDANCE
+
+  Fred: "/plan Do the next work slice of tam-moon" (plan approved)
+
+REFERENCE BASELINE
+
+  - Reference interpreter: unmodified Arch Linux lua 5.5.1-1 (x86_64)
+  - Compiler: cc (GCC) 16.2.1 20260810
+  - Build flags: Makefile defaults (LUA_CFLAGS: -std=c99 -fno-plt
+    -fno-semantic-interposition -Wall -Wextra -O3 -g -fno-stack-protector
+    -fno-common; JIT_CFLAGS: -std=c17 -D_DEFAULT_SOURCE -Wall -Wextra
+    -Wpedantic -O3 -g -fno-common; sanitizer build: -O1 -g -DLUAI_ASSERT
+    -fsanitize=address,undefined -fno-sanitize-recover=undefined)
+  - Stock Lua modules: build/lua55/ffi.so and build/lua55/bit.so built
+    by tools/lua-modules.mk from this revision (base 3ee4d75 + bit.c fix)
+
+DONE
+
+  - Added tests/compat/native_mod.c (plain C17 Lua 5.5 C module built
+    to build/compat/native_mod.so) and 8 portable hot-loop runtime
+    scripts under tests/compat/: errors.lua, integers.lua,
+    coroutines.lua, hooks.lua, finalizers.lua, file_io.lua,
+    ffi_callbacks.lua, and native_mod.lua.
+  - Added POSIX sh compatibility harness tests/compat/run.sh (no Python
+    or LuaJIT) and wired it into Makefile's _test and _sanitize targets.
+    Compares unmodified stock lua 5.5.1 against tam-moon (JIT off, on,
+    always) on exit and signal status, stdout, stderr (normalizing only
+    the exact runner executable prefix on top-level diagnostics), and
+    isolated per-run fixture files:
+    - 25 CLI/invocation/env/path cases: script files (spaces, exit
+      codes, missing, syntax error, runtime error), executable shebangs
+      (kernel #! via PATH shim and direct line-number check), stdin
+      (bare, explicit '-', shebang, io.read), -e (multi, before script,
+      error stop, -W), -l (mod, alias=mod, order, bit/ffi, missing),
+      -- and args, SIGTERM signal status, LUA_INIT_5_5 (inline and
+      @file), LUA_INIT fallback, -E, and LUA_PATH_5_5/LUA_CPATH_5_5
+      module loading from a different working directory.
+    - 8 portable runtime compatibility cases (all verified to compile
+      under both -jon and -jalways):
+      coroutines(on=4,always=9) errors(on=8,always=12)
+      ffi_callbacks(on=3,always=5) file_io(on=1,always=2)
+      finalizers(on=4,always=6) hooks(on=3,always=5)
+      integers(on=4,always=6) native_mod(on=2,always=3).
+    - 3 tools/make-timer.lua functional parity checks (session/run,
+      exit 7 propagation, wait) with outer timer env vars unset.
+    - 3 portable tests/programs/*.lua files (bit-fastcall, calls,
+      types) and 502 tests/luna/*.lua files compared in parallel.
+    - 8 tam-moon extension checks (-joff, -jon, -jalways, bad -j,
+      TAM_MOON_JIT, -E ignoring TAM_MOON_JIT, jit.off/on/status, -v).
+  - Found and fixed a real compatibility bug caught by running the new
+    suite under make sanitize (-O1): src/ffi/bit.c's tmf_lshift and
+    tmf_rshift evaluated tmf_tou32(L, 1) and tmf_shift(L, 2) in one
+    unsequenced expression, reporting "bad argument #2" instead of #1
+    when called with no arguments at -O1. Sequenced both functions to
+    match tmf_arshift/tmf_rol/tmf_ror and added a regression check in
+    tests/compat/ffi_callbacks.lua.
+  - Documented baseline differences against unmodified Arch lua 5.5.1-1
+    (all still verified across JIT off/on/always by tests/compare.sh):
+    - B1 post-5.5.1 upstream Lua fixes (commit f762767):
+      tests/programs/lua-fixes.lua, tests/lua/calls.lua:230 when
+      running unmodified stock lua on tests/lua/all.lua, and 5
+      tests/luna/ files (818_sub_zero_after_and_or_55,
+      853_numeric_for, 983_for_nan_55, 984_sub_zero_55,
+      1008_numeric_for_prep).
+    - Internal Proto struct size probe via collectgarbage("count"):
+      tests/luna/1025_gc_count_local_names (+32 bytes for two Protos
+      carrying jit/hot fields).
+  - Updated VERSION (0.6.1), plans/P10-runner-acceptance.md,
+    ROADMAP.md, and work/WHATNOW.
+
+FAILED
+
+  - Initial make sanitize caught the unsequenced argument evaluation
+    bug in src/ffi/bit.c on tests/programs/bit-fastcall.lua; fixed and
+    re-ran make sanitize cleanly (0 failed).
+  - Initial make-timer.lua compat sub-tests leaked stage lines into the
+    outer make test timing summary until TAM_MAKE_TIMING_FILE and
+    TAM_MAKE_STAGE_WAIT_FILE were unset inside the sub-test runner.
+
+HANDOFF
+
+  P10 step 20 is done (0.6.1). Start P10 step 21 (0.6.2): clean build
+  without LuaJIT or Python, staged install/uninstall with DESTDIR
+  including ffi.so and bit.so, and out-of-checkout verification of the
+  installed pair.

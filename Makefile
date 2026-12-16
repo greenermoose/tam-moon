@@ -85,6 +85,12 @@ $(B)/ffi/testlib.so: tests/ffi/testlib.c Makefile
 	@mkdir -p $(@D)
 	$(CC) $(JIT_CFLAGS) -fPIC -shared -o $@ tests/ffi/testlib.c
 
+# Plain native Lua 5.5 C module loaded by tests/compat/run.sh under both
+# stock lua and tam-moon (including sanitizer builds).
+$(B)/compat/native_mod.so: tests/compat/native_mod.c Makefile
+	@mkdir -p $(@D)
+	$(CC) $(JIT_CFLAGS) -Isrc/lua -fPIC -shared -o $@ tests/compat/native_mod.c
+
 $(B)/jit/%.o: src/jit/%.c Makefile VERSION
 	@mkdir -p $(@D)
 	$(CC) $(JIT_CFLAGS) $(CPPFLAGS) -MMD -MP -c -o $@ $<
@@ -132,6 +138,8 @@ _test:
 	@$(RUN_STAGE) "FFI" env TMF_TESTLIB=$(CURDIR)/$(B)/ffi/testlib.so sh tests/ffi/run.sh $(B)/tam-moon
 	@$(RUN_STAGE) "Habits tool" $(B)/tam-moon tests/tools/habits.lua $(B)/tam-moon
 	@$(RUN_STAGE) "Script comparison" sh tests/tools/compare-script.sh
+	@$(RUN_STAGE) "Compat native module" $(MAKE) --no-print-directory $(B)/compat/native_mod.so
+	@$(RUN_STAGE) "Stock Lua compatibility" env LUA="$(LUA)" TMF_TESTLIB=$(CURDIR)/$(B)/ffi/testlib.so TMC_NATIVELIB=$(CURDIR)/$(B)/compat SKIP="$(SLOW)" sh tests/compat/run.sh $(B)/tam-moon
 	@$(RUN_STAGE) "Compare JIT modes" env SKIP=$(SLOW) sh tests/compare.sh $(B)/tam-moon tests/programs tests/luna
 
 # ltests.h turns on Lua's assertions and internal test library, and moves
@@ -162,6 +170,8 @@ _sanitize:
 	# leak check sees released memory instead of 100+ MB of quarantined
 	# allocations; LeakSanitizer still checks for real leaks at exit.
 	@$(RUN_STAGE) "FFI with sanitizers" env ASAN_OPTIONS=quarantine_size_mb=1:thread_local_quarantine_size_kb=256 TMF_TESTLIB=$(CURDIR)/build/ffi/testlib.so sh tests/ffi/run.sh build/san/tam-moon
+	@$(RUN_STAGE) "Compat native module" $(MAKE) --no-print-directory build/compat/native_mod.so
+	@$(RUN_STAGE) "Stock Lua compatibility with sanitizers" env LUA="$(LUA)" ASAN_OPTIONS=allocator_may_return_null=1:quarantine_size_mb=1:thread_local_quarantine_size_kb=256:log_path=$(CURDIR)/build/san/asan TMF_TESTLIB=$(CURDIR)/build/ffi/testlib.so TMC_NATIVELIB=$(CURDIR)/build/compat SKIP="$(SAN_SKIP)" sh tests/compat/run.sh build/san/tam-moon
 
 bench:
 	+@$(RUN_SESSION) "tam-moon: bench" $(MAKE) --no-print-directory _bench

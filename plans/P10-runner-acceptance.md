@@ -1,13 +1,14 @@
 # P10 — Run the same Lua 5.5 script with either interpreter
 
-**Status** — Planned, PH07. Current version 0.5.3. Begin after the
+**Status** — In progress, PH07. Current version 0.6.1 (step 20 done;
+steps 21 and 22 remaining). Begin after the
 [P06 pilot](P06-migration-pilot.md). This is the last required phase.
 
 **Goal** — A caller can substitute tam-moon for stock Lua 5.5 without
 changing the script, its inputs or its dependencies. Show where doing
 that saves time. When the checks below pass, stop feature work.
 
-## Step 20 — Prove compatibility (0.6.1)
+## Step 20 — Prove compatibility (0.6.1) — Done (2026-12-16, W26)
 
 Use unmodified stock Lua 5.5 on the supported x86-64 platform as the
 reference. Record the exact patch level, compiler, build flags and

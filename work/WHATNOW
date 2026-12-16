@@ -3,7 +3,7 @@ WHATNOW
 What tam-moon is doing now and what comes next. Read this first; revise
 it at the end of every session (work/README-work).
 
-Updated: 2026-12-16, with W25
+Updated: 2026-12-16, with W26
 
 
 STATE
@@ -13,10 +13,20 @@ STATE
   and bit, matching FFI tests and tools/compare-script (see README).
   The original LuaJIT pilot is historical evidence only.
 
-  Version 0.6.0 on dev. PH01 to PH06 are done: the compiler, the ffi
-  and bit modules, the bit shortcuts, and the Lua 5.5 two-runner
-  migration report. arch/jit.md and arch/ffi.md describe the runtime,
-  and W5 to W25 record how it came about.
+  Version 0.6.1 on dev. PH01 to PH06 are done, and PH07 step 20 is
+  done. arch/jit.md and arch/ffi.md describe the runtime, and W5 to
+  W26 record how it came about.
+
+  P10 step 20 (W26) added tests/compat/run.sh, tests/compat/*.lua, and
+  tests/compat/native_mod.c to make test and make sanitize, comparing
+  unmodified stock Lua 5.5.1 against tam-moon (JIT off, on, always) on
+  CLI invocation, shebangs, stdin, -e, -l, --, signal status, env,
+  package paths across working directories, native modules, portable
+  runtime cases, tools/make-timer.lua, tests/programs/, and tests/luna/.
+  Running the suite under make sanitize caught an unsequenced argument
+  evaluation bug in src/ffi/bit.c (tmf_lshift and tmf_rshift reported
+  bad argument #2 instead of #1 at -O1), which was fixed and covered by
+  a regression check.
 
   P06 step 14 (W25, reviews/R10-migration.md) compared all four step
   12 commands on one shared Lua 5.5 source tree (including one native-
@@ -35,14 +45,14 @@ STATE
 
 NEXT
 
-  1. P10 step 20 (0.6.1). Add repeatable stock Lua 5.5 compatibility
-     comparisons to the test suite (files, shebangs, stdin, -e, -l,
-     --, args, env, package paths, cwd, errors, coroutines, hooks,
-     finalizers, callbacks, I/O, native modules). See
+  1. P10 step 21 (0.6.2). Build from a clean source tree without
+     LuaJIT or Python (replace Python comparison helper), stage
+     install/uninstall with DESTDIR including ffi.so and bit.so, and
+     prove the installed pair outside the checkout. See
      plans/P10-runner-acceptance.md.
-  2. P10 steps 21 and 22 (0.6.2, 0.7.0). Prove the installed pair
-     outside the checkout without Python or LuaJIT, then confirm a
-     repeatable real speedup and stop. P09 remains optional.
+  2. P10 step 22 (0.7.0). Repeat P06 timings on the exact step 21
+     build, confirm a repeatable real speedup on a quiet machine,
+     write the acceptance review, and stop. P09 remains optional.
 
 
 BENCHMARKS

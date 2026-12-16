@@ -81,12 +81,16 @@ int tmf_bnot(lua_State *L) {
 }
 
 int tmf_lshift(lua_State *L) {
-    tmf_push32(L, tmf_tou32(L, 1) << tmf_shift(L, 2));
+    uint32_t x = tmf_tou32(L, 1);
+    unsigned int n = tmf_shift(L, 2);
+    tmf_push32(L, x << n);
     return 1;
 }
 
 int tmf_rshift(lua_State *L) {
-    tmf_push32(L, tmf_tou32(L, 1) >> tmf_shift(L, 2));
+    uint32_t x = tmf_tou32(L, 1);
+    unsigned int n = tmf_shift(L, 2);
+    tmf_push32(L, x >> n);
     return 1;
 }
 
