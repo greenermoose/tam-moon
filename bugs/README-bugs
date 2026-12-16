@@ -80,4 +80,6 @@ BUGS IN OTHER PROJECTS
 
 IN THIS REPOSITORY
 
-  No bugs recorded yet. Add one line per bug: its file name and title.
+  B1-lua-551-fixes.md  bugs of Lua 5.5.1 that later commits fixed
+
+  Add one line per bug: its file name and title.

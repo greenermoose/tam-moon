@@ -65,6 +65,8 @@ IN THIS REPOSITORY
   R3-const-structs.md  the fixes for R2, and const structs
   R4-callbacks.md      the fixes for R3, and steps 5 and 6 of P04
   R5-profiles.md       profiles of three real scripts (step 7 of P05)
+  R6-step-11.md        steps 10 and 11 of P05, and readiness to replace
+                       LuaJIT
 
   Add one line per review: its file name and
   what it reviewed.

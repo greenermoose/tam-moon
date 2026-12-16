@@ -31,7 +31,7 @@ changed. Scripts are ported in scratch copies only.
 
 Check a row with a one-line script in both runtimes before you rely on it.
 
-## Step 12: the pilot (version 0.5.1)
+## Step 12: the pilot (version 0.5.2)
 
 Status: not started.
 
@@ -42,8 +42,12 @@ Status: not started.
    original and the copy, and compare the reports.
 4. Record for each script: lines changed, what kind of change, whether the
    output is the same, and the median of five times under each runtime.
+5. Give the scratch copy of `tam.sha256` a version that uses Lua 5.5's
+   `&`, `|`, `~`, `<<` and `>>` instead of `bit` calls, and time
+   `build-index.lua` with each. In R6 this took a cold build from 21.8 to
+   8.7 seconds. Check that the digests are the same.
 
-## Step 13: how big is the whole job (version 0.5.2)
+## Step 13: how big is the whole job (version 0.5.3)
 
 Status: not started.
 

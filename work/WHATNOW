@@ -3,87 +3,42 @@ WHATNOW
 What tam-moon is doing now and what comes next. Read this first; revise
 it at the end of every session (work/README-work).
 
-Updated: 2026-12-16, with W19
+Updated: 2026-12-16, with W20
 
 
 STATE
 
-  Version 0.5.0 on dev. The compiler is complete and passed its targets.
-  Step 1 of P04 is done (W5): require("bit") works, in package.preload
-  and not as a global. Step 2 is done (W6): the C type parser works,
-  and require("ffi") gives cdef, sizeof, alignof, offsetof, os, arch
-  and abi. Step 3 is done (W7): cdata values work, with new, cast,
-  string, copy, fill and errno; scalars are Lua numbers and a NULL
-  pointer is nil. Step 4 is done (W8): calling C works through
-  ffi.C and ffi.load, with cached closures and function pointer
-  calls; structs by value still raise an error, as decision 6 says.
-  Layouts and the shared tests match luajit. Review R1 on steps
-  1 to 4 is fixed (W9): arrays of arrays, flexible members, union
-  and anonymous-member initialisers, the [?] type leak, pointer
-  compatibility, copy, fill and string bounds, integer casts,
-  signed enums, the function cache order, linker-script loading
-  in ffi.load, and the smaller differences in finding 14. Review
-  R2 on those fixes is fixed (W10): a [?] source never copies
-  into another array, ffi.load reads no script dlopen did not
-  find, enums without a negative enumerator are unsigned,
-  library metatables check argument 1, ffi.C closures cast to
-  any pointer type, pointer-to-pointer const rules match, the
-  timing check moved to tests/bench/, and cdata storage has no
-  slack around it. Review R3 is fixed (W11): a const struct,
-  union or enum named before its definition now follows the
-  original type, ffi.new storage is aligned to the type's
-  alignment above 16, function pointers convert when their
-  fixed parameter counts match, an ffi.C closure casts to
-  uintptr_t, and a flexible char array member refuses a cdata
-  source instead of copying nothing. Tests
-  are in tests/ffi/, shared with luajit plus r1.lua (tam-moon
-  only). A string stored in void * now needs a cast, as in LuaJIT.
-  By Fred's word (0.3.6), ffi.string reads a last member declared
-  [1] or [0] to its zero byte; other char arrays stay bounded.
-  Step 5 is done (W13): Lua functions stored into function
-  pointers call back through the 32 slots in src/ffi/x64.h, an
-  error in a callback is raised by the C call that reached it, and
-  ffi.gc attaches a finalizer with a second cdata metatable.
-  Signal handlers written in Lua are unsafe (arch/ffi.md).
-  Step 6 is done (W14): tools/collect-cdefs gathered the
-  literal cdef texts from the neighbouring tam-* repositories
-  and libtam (76 files, 104 texts); 75 parse in both tam-moon
-  and luajit with identical sizeof and offsetof lines, and 1
-  is rejected by both. With scripts that have no .lua suffix
-  (W15) it is 100 files and 148 texts, still with no
-  difference. The one parser difference found (a struct, union
-  or enum specifier alone at the end of the cdef text) is
-  fixed, with cases in tests/ffi/layout.lua.
-  arch/ffi.md describes the whole ffi and bit modules, with a
-  Differences from LuaJIT table. PH04 is done. Review R4 of
-  steps 5 and 6 is done and its findings are fixed (W15).
-  P05 step 7 is done (W16). R5 measures the three scratch ports.
-  The only port edit was in build-index.lua. The review of R5 is
-  done (W17): SHA-256 takes 28 of the 34 seconds of a cold index
-  build. Steps 8 and 9 are deferred. Step 10 is done (W18).
-  Eight bit functions have JIT shortcuts, including nested calls.
-  A cold index build took 19.004 seconds, down from 34.330,
-  with matching output and decoded cache (R5).
-  P05 step 11 is done (W19): PH05 closes at 0.5.0. The step 7
-  measurements were repeated on a scratch copy; a cold index build
-  took 19.195 seconds with matching output and decoded cache.
-  Steps 8 and 9 stay deferred. No code changed in step 11.
+  Version 0.5.1 on dev. PH01 to PH05 are done: the compiler, the ffi
+  and bit modules, and the bit shortcuts. arch/jit.md and arch/ffi.md
+  describe them, and the records W5 to W19 say how they came about.
+
+  Review R6 (W20) accepts steps 10 and 11 of P05. It also found:
+  FFI work is never compiled, which is now planned as PH07 in
+  plans/P09-ffi-speed.md; most of the cost of an index build is bit
+  calls in SHA-256, which Lua 5.5 operators avoid; and calls and
+  methods are far behind LuaJIT.
+
+  0.5.1 takes the fixes the Lua authors made after 5.5.1 (bugs/B1).
+  UPSTREAM.md lists them, and seven smaller commits not taken.
+
+  Steps 8 and 9 of P05 stay deferred.
 
 
 NEXT
 
-  1. Claude reviews step 11 before P06, as the plan says.
-  2. P06, steps 12 to 14.
+  1. P06, steps 12 to 14: the migration pilot. Step 12 now includes a
+     SHA-256 with operators. R6 has a first count for step 13: 389 of
+     403 files compile.
+  2. P09, steps 15 to 19: FFI speed. Begin with the benchmarks.
 
-  The prompts are in plans/P08-prompts.md. Skip steps 8 and 9.
-  P06 step 13 (count the Lua 5.1 habits) has no dependency on
-  the preceding steps.
+  The prompts are in plans/P08-prompts.md.
 
 
 BENCHMARKS
 
   Version 0.5.0, median of five runs on one machine, in seconds.
   Measured 2026-12-16 with make bench.
+  0.5.1 matched 0.5.0 in seven alternating runs of each (W20).
 
               tam-moon  lua5.5  luajit
   calls          0.057   0.140   0.015
@@ -106,6 +61,8 @@ WAITING FOR FRED
 
 WATCH OUT
 
+  - A coroutine can close itself only where it could yield, since
+    0.5.1. In a __close method, coroutine.close raises an error.
   - The language is exactly Lua 5.5. Check results against plain lua.
   - Sanitizers do not see inside generated code. Add cases to
     tests/programs/ when changing the code generators.

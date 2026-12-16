@@ -11,7 +11,7 @@ An idea taken without its code goes in `ideas/`, not here.
   https://github.com/lua/lua at tag `v5.5.1` (7579fc9d)
 - **Here:** `src/lua/`
 - **Changes:** imported unchanged. Later edits are listed under "Edits to
-  Lua" below. `onelua.c`, the manual and the makefile were left out.
+  Lua" and "Fixes made after 5.5.1" below. `onelua.c`, the manual and the makefile were left out.
 - **Taken:** 2026-12-15
 
 ## The official Lua tests
@@ -20,7 +20,7 @@ An idea taken without its code goes in `ideas/`, not here.
 - **License:** MIT
 - **Source:** `testes/` at the same tag
 - **Here:** `tests/lua/`
-- **Changes:** none
+- **Changes:** only those in "Fixes made after 5.5.1" below
 - **Taken:** 2026-12-15
 
 
@@ -71,17 +71,36 @@ Add the project's copyright notice to `COPYRIGHT` in the same commit.
 When upstream fixes a bug in code we took, check whether our copy has
 the same bug, and record what we did in `bugs/`.
 
-## Lua fixes made after 5.5.1
+## Fixes made after 5.5.1
 
-Not taken yet. Review these before relying on the behavior they fix:
+- **Project:** Lua, as above
+- **License:** MIT
+- **Source:** these commits of https://github.com/lua/lua, in this order
+- **Here:** `src/lua/` and `tests/lua/`; see `bugs/B1-lua-551-fixes.md`
+- **Changes:** none. The manual's changes were left out.
+- **Taken:** 2026-12-16
 
-- b35736b9 wrong result for `(-0.0 - 0)`
-- e8533201 wrong semantics in a numeric `for` loop with NaN
-- edb82e92 tail calls not updating `extraargs`
-- 15b2a781 calling `coroutine.close` while closing after an error
-- 4f620271 a coroutine cannot close itself unrestrictedly
-- 7e5df65b read after free when creating a type-error message
-- 0accc329 `debug.getlocal` can do an invalid memory access
-- cd5e9cb4 no memory-error message in `lua_pushvfstring`
-- 84f4a376, 750892d8 overflow when reading hexadecimal floats
 - 0b29f408 undefined behavior when applying a GC parameter
+- e8533201 wrong semantics in a numeric `for` loop with NaN
+- b35736b9 wrong result for `(-0.0 - 0)`
+- 15b2a781 calling `coroutine.close` while closing after an error
+- edb82e92 tail calls not updating `extraargs`
+- 361c0900 the test function `allocfailhist`, which two tests below need
+- cd5e9cb4 no memory-error message in `lua_pushvfstring`
+- 0accc329 `debug.getlocal` can do an invalid memory access
+- 7e5df65b read after free when creating a type-error message
+- 84f4a376 overflow when reading hexadecimal floats
+- 4f620271 a coroutine cannot close itself unrestrictedly; replaces most
+  of 15b2a781
+- 750892d8 the rest of 84f4a376
+
+Not taken. The authors do not call these bugs, but each corrects something
+small. Review them with the next Lua release:
+
+- 80f3ecc4 underflow in `luaF_getlocalname`
+- 8ce98dd5 `callclosemethod` pushing an internal nil on the stack
+- 9c85631e invalid shift in `luaH_resize`
+- 3fb64007 `luaL_getsubtable` used in a wrong way
+- e92ec2dc `luaL_error` can leave a `va_start` without a `va_end`
+- 8bbc4863 a finalizer changing a thread while it is inspected
+- bd1578bd errors when closing a file in `io.lines`

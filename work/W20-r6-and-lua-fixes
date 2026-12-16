@@ -1,0 +1,42 @@
+W20 REVIEW R6 AND LUA FIXES
+
+Date: 2026-12-16
+AI harness: Claude Code 2.1.348
+AI model: claude-opus-5-5
+Commits: the one with this file
+Continues: W19
+
+GUIDANCE
+
+  Fred: "Review the work done on tam-moon, then let me know what's next.
+  The goal is to replace LuaJIT with tam-moon so we can run lua 5.5
+  scripts everywhere as fast as possible."
+
+  Fred: "yes, record the review, add the FFI phase, start the Lua fixes"
+
+DONE
+
+  - Reviewed steps 10 and 11 and readiness to replace LuaJIT: R6.
+  - Planned PH07, FFI speed, in plans/P09-ffi-speed.md. P06 comes
+    first; its versions moved up by one patch number.
+  - Took the fixes made to Lua after 5.5.1, with their tests (B1 and
+    UPSTREAM.md). This edits src/lua and tests/lua, which the working
+    rules protect; Fred's word above covers it.
+  - Added tests/programs/lua-fixes.lua. It fails on 0.5.0 and passes
+    in every JIT mode. No JIT change was needed.
+  - make test compared 512 programs with 0 bad, make sanitize 511 with
+    0 bad, and the FFI tests had 0 failures in both.
+
+FAILED
+
+  - 7e5df65b did not apply until 361c0900, a test function it builds
+    on, was taken too.
+  - make bench ran on a busy machine and showed strings 24% slower.
+    Seven alternating runs of 0.5.0 and 0.5.1 showed no slowdown: their
+    fastest times agree within 1%.
+
+HANDOFF
+
+  - P06 is next, from step 12. Then P09, from step 15.
+  - Seven smaller upstream commits are listed in UPSTREAM.md and not
+    taken.

@@ -9,6 +9,7 @@ and the plan's name.
 | 1 to 6 | `plans/P04-ffi.md` |
 | 7 to 11 | `plans/P05-fast-paths.md` |
 | 12 to 14 | `plans/P06-migration-pilot.md` |
+| 15 to 19 | `plans/P09-ffi-speed.md` |
 
 ## Do a step
 
@@ -40,7 +41,7 @@ and the plan's name.
 
 ## Ask Claude to review
 
-Give this to Claude after steps 4, 6, 7, 11 and 14, and whenever a report
+Give this to Claude after steps 4, 6, 7, 11, 14, 17 and 18, and whenever a report
 has doubts or deviations.
 
     Review tam-moon's work since commit <hash>: steps <a> to <b>. The

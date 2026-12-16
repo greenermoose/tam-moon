@@ -3,8 +3,8 @@
 `tam-moon` is Lua 5.5 with a just-in-time compiler, so that Tamlinux
 scripts use one Lua version and run faster than under plain `lua`.
 
-- **Current version:** `0.5.0` (branch `dev`)
-- **Progress:** 5 of 6 phases done.
+- **Current version:** `0.5.1` (branch `dev`)
+- **Progress:** 5 of 7 phases done.
 - **Versioning:** each phase ends at a minor version; patch versions are
   fixes and steps inside a phase.
 
@@ -18,6 +18,7 @@ scripts use one Lua version and run faster than under plain `lua`.
 | **PH04** | 0.4.0 | FFI library and `bit` module | [P04-ffi.md](plans/P04-ffi.md) | Done (2026-12-15) |
 | **PH05** | 0.5.0 | Speed up what real scripts need | [P05-fast-paths.md](plans/P05-fast-paths.md) | Done (2026-12-16) |
 | **PH06** | 0.6.0 | Run two real scripts and compare with LuaJIT | [P06-migration-pilot.md](plans/P06-migration-pilot.md) | Planned |
+| **PH07** | 0.7.0 | Make C calls and cdata access fast | [P09-ffi-speed.md](plans/P09-ffi-speed.md) | Planned |
 
 ## Decided
 
@@ -32,6 +33,8 @@ scripts use one Lua version and run faster than under plain `lua`.
   implement. Claude reviews at the stops the plans name.
 - 2026-12-15: In P05, speed up the `bit` functions (step 10) and defer
   steps 8 and 9, because profiles of real scripts show no gain from them.
+- 2026-12-16: Add a phase for FFI speed after the pilot, and take the fixes
+  the Lua authors made after 5.5.1 (R6).
 - 2026-12-15: In the FFI, C integers are plain Lua numbers and a NULL
   pointer is `nil`.
 
@@ -67,12 +70,19 @@ scripts use one Lua version and run faster than under plain `lua`.
 | Version | Milestone | Status |
 | --- | --- | --- |
 | **0.5.0** | What profiles of real scripts call for | Done (2026-12-16) |
+| **0.5.1** | Fixes made to Lua after 5.5.1 ([B1](bugs/B1-lua-551-fixes.md)) | Done (2026-12-16) |
 
 ### Phase PH06: Migration pilot (0.6.0) — [P06-migration-pilot.md](plans/P06-migration-pilot.md)
 
 | Version | Milestone | Status |
 | --- | --- | --- |
 | **0.6.0** | One pure-Lua and one FFI script ported and timed | Planned |
+
+### Phase PH07: FFI speed (0.7.0) — [P09-ffi-speed.md](plans/P09-ffi-speed.md)
+
+| Version | Milestone | Status |
+| --- | --- | --- |
+| **0.7.0** | C calls, members and elements at least 3x as fast as in 0.5.0 | Planned |
 
 ## How a milestone is done
 

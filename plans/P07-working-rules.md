@@ -1,6 +1,6 @@
 # P07: Working rules for the implementation steps
 
-Plans P04, P05 and P06 are split into numbered steps. Do one step per
+Plans P04, P05, P06 and P09 are split into numbered steps. Do one step per
 session, in order. These rules hold for every step. Where a rule and your
 own judgement differ, follow the rule and say so in your report.
 
