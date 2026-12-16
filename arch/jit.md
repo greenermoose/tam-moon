@@ -30,8 +30,12 @@ checks that place first.
 
 A call to a compiled Lua function is inline: it fills in the next
 `CallInfo` and jumps. Other calls go through `tmj_h_call`, which does
-`string.byte` and `math.floor` itself in their usual cases. It knows them
-by address, so a script that replaces them gets its own version.
+`string.byte`, `math.floor`, and the usual integer cases of `bit.tobit`,
+`band`, `bor`, `bxor`, `bnot`, `lshift`, `rshift` and `ror` by address.
+A script that replaces any of these functions gets its own version.
+A shortcut can take arguments up to the Lua stack top and publish its one
+result as an open result list for the next instruction. Hooks, limited
+stack room, and inputs outside the shortcut's usual case use normal calls.
 
 A method lookup first tries the object. It then proves that the key is
 absent there, by walking its hash chain, and looks in the table that

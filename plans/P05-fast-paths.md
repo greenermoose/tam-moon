@@ -1,7 +1,7 @@
 # P05: Fast paths (PH05)
 
-- **Status:** in progress. Step 7 is done, steps 8 and 9 are deferred, and
-  step 10 is next. Hot inner loops already keep numbers in CPU
+- **Status:** in progress. Steps 7 and 10 are done, steps 8 and 9 are deferred,
+  and step 11 is next. Hot inner loops already keep numbers in CPU
   registers, and calls between compiled functions are direct; both came
   earlier, in PH02 and PH03.
 - **Goal:** speed up what real scripts spend their time on.
@@ -105,7 +105,9 @@ table, and `rawset` on the object.
 
 ## Step 10: shortcuts for the `bit` functions (version 0.4.3)
 
-Status: not started. This is the next step. `src/jit/tmj_helpers.c`,
+Status: done (W18). R5 records the 19.004-second cold index median.
+
+`src/jit/tmj_helpers.c`,
 `src/ffi/bit.c` and a small new header, `src/ffi/bit.h`.
 
 SHA-256 takes 28 of the 34 seconds of a cold index build, nearly all of it

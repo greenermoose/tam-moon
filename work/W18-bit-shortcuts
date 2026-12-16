@@ -1,0 +1,36 @@
+W18 BIT SHORTCUTS
+
+Date: 2026-12-16
+AI harness: Codex CLI 0.177.4
+AI model: gpt-6.2-sol
+Commits: the one with this file
+
+GUIDANCE
+
+  Fred (excerpt): "Do step 10 of that plan; steps 8 and 9 are deferred."
+  Fred: "Plan approved. Proceed."
+
+DONE
+
+  - Added integer shortcuts for eight bit functions and support for
+    open arguments and results in call shortcuts.
+  - Added hot-call, fallback and SHA-256 tests. make test compared
+    511 programs with 0 bad. make sanitize compared 510 with 0 bad
+    and reported 0 FFI failures.
+  - Cold indexing fell from a median of 34.330 to 19.004 seconds
+    with matching output and decoded cache. See R5.
+  - The bits benchmark fell from 0.1728 to 0.0648 seconds with the
+    same result. The repeated make bench run kept existing cases
+    within 5% of the recorded table.
+  - Transcript retained privately by the author.
+
+FAILED
+
+  - The first benchmark pass put sieve, fields and strings over the
+    5% limit. The second pass brought all three within the limit.
+    The candidate was faster on all three in paired runs against
+    0.4.2.
+
+HANDOFF
+
+  - Step 11 refreshes the measurements and closes PH05.

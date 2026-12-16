@@ -9,6 +9,7 @@
 
 #if TMJ_ENABLED
 
+#include "ffi/bit.h"
 #include "jit/tmj_int.h"
 #include "jit/tmj_x64.h"
 
@@ -410,6 +411,61 @@ static TmjTarget return_target(lua_State *L, const CallInfo *ci) {
     return ci->previous->u.l.jitret;
 }
 
+/* Refuse before writing a slot so a normal call sees the original frame. */
+static int fastbit(lua_CFunction f, StkId ra, int nargs) {
+    uint32_t result;
+    int arg = 2;
+
+    if (nargs < 1 || !ttisinteger(s2v(ra + 1))) {
+        return 0;
+    }
+    result = (uint32_t)ivalue(s2v(ra + 1));
+    if (f == tmf_ror || f == tmf_lshift || f == tmf_rshift) {
+        unsigned int count;
+
+        if (nargs < 2 || !ttisinteger(s2v(ra + 2))) {
+            return 0;
+        }
+        count = (uint32_t)ivalue(s2v(ra + 2)) & 31u;
+        if (f == tmf_ror) {
+            result = tmf_ror32(result, count);
+        } else if (f == tmf_lshift) {
+            result <<= count;
+        } else {
+            result >>= count;
+        }
+        arg = 3;
+    } else if (f == tmf_bxor || f == tmf_band || f == tmf_bor) {
+        for (; arg <= nargs; arg++) {
+            const TValue *value = s2v(ra + arg);
+            uint32_t operand;
+
+            if (!ttisinteger(value)) {
+                return 0;
+            }
+            operand = (uint32_t)ivalue(value);
+            if (f == tmf_bxor) {
+                result ^= operand;
+            } else if (f == tmf_band) {
+                result &= operand;
+            } else {
+                result |= operand;
+            }
+        }
+    } else if (f == tmf_bnot) {
+        result = ~result;
+    } else if (f != tmf_tobit) {
+        return 0;
+    }
+    for (; arg <= nargs; arg++) {
+        if (!ttisinteger(s2v(ra + arg))) {
+            return 0;
+        }
+    }
+    setivalue(s2v(ra), tmf_signed32(result));
+    return 1;
+}
+
 /* Do a few small library functions here, in their usual cases, when one
  * result is wanted. Returns 0 to make a normal call. */
 static int fastcall(lua_State *L, StkId ra, int nargs) {
@@ -445,24 +501,31 @@ static int fastcall(lua_State *L, StkId ra, int nargs) {
         setivalue(s2v(ra), n);
         return 1;
     }
-    return 0;
+    return fastbit(f, ra, nargs);
 }
 
 TmjTarget tmj_h_call(lua_State *L, const Instruction *pc) {
     FRAME();
     int b = GETARG_B(i);
+    int c = GETARG_C(i);
     CallInfo *newci;
 
-    if (b != 0 && ttislcf(s2v(ra)) && GETARG_C(i) == 2 &&
-        L->hookmask == 0 && fastcall(L, ra, b - 1)) {
-        return NULL;
+    if (ttislcf(s2v(ra)) && (c == 2 || c == 0) && L->hookmask == 0) {
+        int nargs = (b != 0 ? b : cast_int(L->top.p - ra)) - 1;
+
+        if (fastcall(L, ra, nargs)) {
+            if (c == 0) {
+                L->top.p = ra + 1;
+            }
+            return NULL;
+        }
     }
 
     if (b != 0) {
         L->top.p = ra + b;
     }
     SAVEPC();
-    newci = luaD_precall(L, ra, GETARG_C(i) - 1);
+    newci = luaD_precall(L, ra, c - 1);
     return newci == NULL ? NULL : start_target(L, newci);
 }
 

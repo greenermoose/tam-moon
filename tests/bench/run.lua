@@ -2,7 +2,7 @@
 -- Usage: run.lua <runtime> ...   The first is compared with the others.
 local RUNS = tonumber(os.getenv("RUNS") or "") or 5
 local dir = arg[0]:match("^(.*)/") or "."
-local names, times = {}, {}
+local names, seen, times = {}, {}, {}
 
 for r, runtime in ipairs(arg) do
   times[r] = {}
@@ -12,7 +12,10 @@ for r, runtime in ipairs(arg) do
       local name, sec = line:match("^(%S+) (%S+)")
       if not times[r][name] then
         times[r][name] = {}
-        if r == 1 then names[#names + 1] = name end
+        if not seen[name] then
+          names[#names + 1] = name
+          seen[name] = true
+        end
       end
       table.insert(times[r][name], tonumber(sec))
     end
@@ -31,20 +34,36 @@ for _, runtime in ipairs(arg) do
 end
 for r = 2, #arg do io.write(("%12s"):format("vs " .. arg[r]:match("[^/]+$"))) end
 io.write("\n")
-local logs = {}
+local logs, counts = {}, {}
 for _, name in ipairs(names) do
   local m = {}
   io.write(("%-12s"):format(name))
   for r = 1, #arg do
-    m[r] = median(times[r][name])
-    io.write(("%12.3f"):format(m[r]))
+    if times[r][name] then
+      m[r] = median(times[r][name])
+      io.write(("%12.3f"):format(m[r]))
+    else
+      io.write((" "):rep(11), "—")
+    end
   end
   for r = 2, #arg do
-    io.write(("%11.2fx"):format(m[r] / m[1]))
-    logs[r] = (logs[r] or 0) + math.log(m[r] / m[1])
+    if m[1] and m[r] then
+      local ratio = m[r] / m[1]
+      io.write(("%11.2fx"):format(ratio))
+      logs[r] = (logs[r] or 0) + math.log(ratio)
+      counts[r] = (counts[r] or 0) + 1
+    else
+      io.write((" "):rep(11), "—")
+    end
   end
   io.write("\n")
 end
 io.write(("%-12s"):format("mean"), (" "):rep(12 * #arg))
-for r = 2, #arg do io.write(("%11.2fx"):format(math.exp(logs[r] / #names))) end
+for r = 2, #arg do
+  if counts[r] then
+    io.write(("%11.2fx"):format(math.exp(logs[r] / counts[r])))
+  else
+    io.write((" "):rep(11), "—")
+  end
+end
 io.write("\n\nAbove 1.00x, tam-moon is faster. The mean is geometric.\n")

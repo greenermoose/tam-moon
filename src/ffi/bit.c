@@ -2,7 +2,7 @@
 
 #include <math.h>
 #include <stdint.h>
-#include <string.h>
+#include "ffi/bit.h"
 
 #include "lauxlib.h"
 #include "lua.h"
@@ -32,9 +32,7 @@ static uint32_t tmf_tou32(lua_State *L, int idx) {
 }
 
 static void tmf_push32(lua_State *L, uint32_t x) {
-    int32_t s;
-    memcpy(&s, &x, sizeof s);
-    lua_pushinteger(L, (lua_Integer)s);
+    lua_pushinteger(L, tmf_signed32(x));
 }
 
 /* Shift and rotate counts use only the low 5 bits. */
@@ -42,12 +40,12 @@ static unsigned int tmf_shift(lua_State *L, int idx) {
     return (unsigned int)(tmf_tou32(L, idx) & 31u);
 }
 
-static int tmf_tobit(lua_State *L) {
+int tmf_tobit(lua_State *L) {
     tmf_push32(L, tmf_tou32(L, 1));
     return 1;
 }
 
-static int tmf_band(lua_State *L) {
+int tmf_band(lua_State *L) {
     uint32_t r = tmf_tou32(L, 1);
     int i;
     for (i = 2; i <= lua_gettop(L); i++) {
@@ -57,7 +55,7 @@ static int tmf_band(lua_State *L) {
     return 1;
 }
 
-static int tmf_bor(lua_State *L) {
+int tmf_bor(lua_State *L) {
     uint32_t r = tmf_tou32(L, 1);
     int i;
     for (i = 2; i <= lua_gettop(L); i++) {
@@ -67,7 +65,7 @@ static int tmf_bor(lua_State *L) {
     return 1;
 }
 
-static int tmf_bxor(lua_State *L) {
+int tmf_bxor(lua_State *L) {
     uint32_t r = tmf_tou32(L, 1);
     int i;
     for (i = 2; i <= lua_gettop(L); i++) {
@@ -77,17 +75,17 @@ static int tmf_bxor(lua_State *L) {
     return 1;
 }
 
-static int tmf_bnot(lua_State *L) {
+int tmf_bnot(lua_State *L) {
     tmf_push32(L, ~tmf_tou32(L, 1));
     return 1;
 }
 
-static int tmf_lshift(lua_State *L) {
+int tmf_lshift(lua_State *L) {
     tmf_push32(L, tmf_tou32(L, 1) << tmf_shift(L, 2));
     return 1;
 }
 
-static int tmf_rshift(lua_State *L) {
+int tmf_rshift(lua_State *L) {
     tmf_push32(L, tmf_tou32(L, 1) >> tmf_shift(L, 2));
     return 1;
 }
@@ -114,14 +112,10 @@ static int tmf_rol(lua_State *L) {
     return 1;
 }
 
-static int tmf_ror(lua_State *L) {
+int tmf_ror(lua_State *L) {
     uint32_t x = tmf_tou32(L, 1);
     unsigned int n = tmf_shift(L, 2);
-    uint32_t r = x;
-    if (n != 0) {
-        r = (x >> n) | (x << (32 - n));
-    }
-    tmf_push32(L, r);
+    tmf_push32(L, tmf_ror32(x, n));
     return 1;
 }
 

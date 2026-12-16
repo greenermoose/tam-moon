@@ -3,12 +3,12 @@ WHATNOW
 What tam-moon is doing now and what comes next. Read this first; revise
 it at the end of every session (work/README-work).
 
-Updated: 2026-12-15, with W17
+Updated: 2026-12-16, with W18
 
 
 STATE
 
-  Version 0.4.2 on dev. The compiler is complete and passed its targets.
+  Version 0.4.3 on dev. The compiler is complete and passed its targets.
   Step 1 of P04 is done (W5): require("bit") works, in package.preload
   and not as a global. Step 2 is done (W6): the C type parser works,
   and require("ffi") gives cdef, sizeof, alignof, offsetof, os, arch
@@ -60,16 +60,16 @@ STATE
   P05 step 7 is done (W16). R5 measures the three scratch ports.
   The only port edit was in build-index.lua. The review of R5 is
   done (W17): SHA-256 takes 28 of the 34 seconds of a cold index
-  build. Steps 8 and 9 are deferred, and step 10 is rewritten.
+  build. Steps 8 and 9 are deferred. Step 10 is done (W18).
+  Eight bit functions have JIT shortcuts, including nested calls.
+  A cold index build took 19.004 seconds, down from 34.330,
+  with matching output and decoded cache (R5).
 
 
 NEXT
 
-  1. P05 step 10 (0.4.3): shortcuts for eight bit functions,
-     including nested calls. Done when a cold index build takes
-     less than 20 seconds.
-  2. P05 step 11 (0.5.0), then Claude reviews.
-  3. P06, steps 12 to 14.
+  1. P05 step 11 (0.5.0), then Claude reviews.
+  2. P06, steps 12 to 14.
 
   The prompts are in plans/P08-prompts.md. Skip steps 8 and 9.
   P06 step 13 (count the Lua 5.1 habits) has no dependency on

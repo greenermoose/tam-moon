@@ -128,3 +128,18 @@ library itself.
   in `ra + 3`, so the shortcut would never have run, and no test would have
   failed.
 - **Status:** fixed in the plan
+
+## Step 10 cold index retest
+
+On 2026-12-16 the same Step 7 fixture was copied to scratch. Each
+invocation used fresh input with an empty cache and discarded stdout.
+These are the wall times in seconds.
+
+| Runtime | Runs | Median |
+| --- | --- | ---: |
+| 0.4.2 | 34.651, 34.227, 35.333, 34.330, 34.102 | 34.330 |
+| 0.4.3 | 19.095, 18.924, 19.004, 19.024, 18.887 | 19.004 |
+
+The median fell by 44.6%. Separate cold runs matched for generated
+corpus files, stdout, stderr and exit status. Every cache payload
+matched its checksum and both decoded to the same contents.
