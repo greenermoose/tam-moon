@@ -1,6 +1,6 @@
 # P06: Migration pilot (PH06)
 
-- **Status:** not started
+- **Status:** in progress
 - **Goal:** give Fred what he needs to decide whether Tamlinux scripts
   move from LuaJIT to tam-moon.
 
@@ -33,7 +33,7 @@ Check a row with a one-line script in both runtimes before you rely on it.
 
 ## Step 12: the pilot (version 0.5.2)
 
-Status: not started.
+Status: done (2026-12-16, W21, `reviews/R7-pilot.md`).
 
 Measuring and porting only. Do not change `src/`. If a script is slow or
 wrong under tam-moon, reduce it to a small case and report it.

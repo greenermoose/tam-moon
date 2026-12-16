@@ -1,0 +1,39 @@
+W21 MIGRATION PILOT
+
+Date: 2026-12-16
+AI harness: Antigravity CLI
+AI model: Gemini 4 Neon
+Commits: the one with this file
+Continues: W20
+
+DONE
+
+  - Completed P06 step 12 (version 0.5.2) in scratch copies of tam-bud,
+    tam-alot, libtam and tools/make-timer.lua. No source code changed.
+  - Ported build-index.lua (1 hunk at line 300 for const for-loop variable);
+    lint-corpus.lua, assemble-corpus.lua and make-timer.lua needed no edits.
+  - Ran test_lint_corpus.lua, test_build_index.lua and
+    test_corpus_pipeline.lua in LuaJIT and tam-moon (two scratch test files
+    needed table.unpack or unpack). All passed.
+  - Wrote a Lua 5.5 operator tam/sha256.lua in the scratch libtam copy and
+    verified it against bit SHA-256 and sha256sum for known vectors, lengths
+    0..130, a 1.23 MB input, and libtam/tests/test_lua_lib.lua.
+  - Measured medians of five runs for lint-corpus.lua, cold build-index.lua
+    (both SHA-256s), cold assemble-corpus.lua (both SHA-256s), and
+    make-timer.lua (micro-runs and make test). Verified byte-for-byte output
+    equivalence across all modes.
+  - Profiled the operator-SHA-256 corpus build with perf (flat and DWARF
+    user call-graph): FFI work (tmf_* and what they call) is 9.40% of user
+    cycles (~4.3% overhead, ~5.1% C library work).
+  - Recorded all results in reviews/R7-pilot.md.
+
+FAILED
+
+  - perf record -g failed under kernel.perf_event_paranoid=2 until restricted
+    to user callchains (--call-graph dwarf --user-callchains).
+  - make test inside the agent sandbox fails in Lua's files.lua (popen/
+    os.execute); both make test and make sanitize pass outside the sandbox.
+
+HANDOFF
+
+  - P06 step 13 (tools/find-51-habits, version 0.5.3) comes next.
