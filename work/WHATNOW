@@ -31,7 +31,8 @@ NEXT
      403 files compile.
   2. P09, steps 15 to 19: FFI speed. Begin with the benchmarks.
 
-  The prompts are in plans/P08-prompts.md.
+  The prompt for step 12 is in plans/P08-prompts.md, under "The next
+  step: the pilot". Later steps use the general prompt there.
 
 
 BENCHMARKS

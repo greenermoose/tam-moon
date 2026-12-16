@@ -37,6 +37,7 @@ FAILED
 
 HANDOFF
 
-  - P06 is next, from step 12. Then P09, from step 15.
+  - P06 is next, from step 12. Its plan now has the setup in full, and
+    P08 has the prompt. Then P09, from step 15.
   - Seven smaller upstream commits are listed in UPSTREAM.md and not
     taken.

@@ -35,17 +35,55 @@ Check a row with a one-line script in both runtimes before you rely on it.
 
 Status: not started.
 
-1. Use the ports from step 7: `lint-corpus.lua`, `build-index.lua` and
-   `make-timer.lua`. Bring the copies up to date with their originals.
+Measuring and porting only. Do not change `src/`. If a script is slow or
+wrong under tam-moon, reduce it to a small case and report it.
+
+**Set up.** Work in a scratch folder outside every repository, with these
+side by side: `tam-bud`, `tam-alot` and `libtam`. Make each with
+`git archive HEAD` from the neighbouring clone and note its commit. Do not
+copy working files: other sessions may be editing them. The scripts find
+libtam at `../libtam`, so check that your copy is the one loaded, not an
+installed one. Use absolute paths, and stop if a path variable is empty.
+
+**Port.** The scripts are `lint-corpus.lua` and `build-index.lua` from
+`tam-bud/tools`, and `tools/make-timer.lua` from this repository.
+
+1. Port the copies, keeping them able to run under `luajit`. R5 needed one
+   edit: `build-index.lua` assigns to a `for` variable near line 300.
 2. Run the originals' own tests against the copies where they have tests.
-3. For `make-timer.lua`, time `make test` of this repository with the
-   original and the copy, and compare the reports.
-4. Record for each script: lines changed, what kind of change, whether the
-   output is the same, and the median of five times under each runtime.
-5. Give the scratch copy of `tam.sha256` a version that uses Lua 5.5's
-   `&`, `|`, `~`, `<<` and `>>` instead of `bit` calls, and time
-   `build-index.lua` with each. In R6 this took a cold build from 21.8 to
-   8.7 seconds. Check that the digests are the same.
+3. Write a second `tam/sha256.lua` for the libtam copy that uses Lua 5.5's
+   `&`, `|`, `~`, `<<` and `>>` instead of `bit`. Keep values between 0 and
+   0xffffffff, and rotate by doubling the word first:
+   `local xx = x | x << 32`, then `(xx >> 7 ~ xx >> 18) & 0xffffffff`.
+   LuaJIT cannot load this file, so keep the `bit` one for it. Check both
+   against known digests and each other, for every length from 0 to 130
+   bytes and one text over 1 MB.
+
+**Measure.** Median of five runs each, under `luajit`, `tam-moon` and
+`tam-moon -joff`, on a quiet machine.
+
+4. The linter on an assembled corpus, and a cold build with `build-index.lua`,
+   both as R5 describes. Time the build with each SHA-256.
+5. The whole corpus build, which R6 timed. From the `tam-bud` copy, with a
+   new empty cache folder and a new output folder for every run:
+
+       <runtime> tools/assemble-corpus.lua --alot ../tam-alot \
+           --cache-dir <new folder> --output <new folder>
+
+   R6 had 4.5 seconds for LuaJIT, 21.8 for tam-moon, and 8.7 with the
+   operators. The output files must be the same in every case.
+6. `make test` of this repository, timed by the original timer under
+   `luajit` and by the copy under tam-moon. Compare the two reports.
+7. Profile the corpus build with the operators, as in step 7 of P05. Give
+   the ten largest symbols, and say how much is FFI work (`tmf_*` and what
+   they call). P09 needs this.
+
+**Record** it in `reviews/R7-pilot.md`: for each script the lines changed,
+the kind of change, whether the output is the same, and the times. Give the
+commits used. State first anything slower than under LuaJIT.
+
+Done when all of that is recorded, and `make test`, `make sanitize` and
+`idol-check` pass. `make bench` is not needed, because no code changed.
 
 ## Step 13: how big is the whole job (version 0.5.3)
 
@@ -60,11 +98,14 @@ Run it over the neighbouring `tam-*` repositories. Check 30 random finds
 by hand and report how many were wrong. Then try `tam-moon`'s `load` on
 each Lua file without running it, and list those that fail to compile.
 
+R6 found 14 of 403 tracked files that do not compile: 13 assign to a `for`
+variable and one uses an `LL` number. Explain any difference from that.
+
 ## Step 14: the report (version 0.6.0)
 
 Status: not started.
 
-`reviews/R6-migration.md`, at most two pages, for Fred:
+`reviews/R8-migration.md`, at most two pages, for Fred:
 
 - the times, in one table, and what a person would notice;
 - what worked without changes and what needed edits;
