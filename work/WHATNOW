@@ -3,7 +3,7 @@ WHATNOW
 What tam-moon is doing now and what comes next. Read this first; revise
 it at the end of every session (work/README-work).
 
-Updated: 2026-12-17, with W31
+Updated: 2026-12-17, with W32
 
 
 STATE
@@ -13,11 +13,34 @@ STATE
   and bit, matching FFI tests and tools/compare-script (see README).
   The original LuaJIT pilot is historical evidence only.
 
-  Version 0.7.3 on dev. PH01 to PH07 are done (0.7.0 accepted in
+  Version 0.7.4 on dev. PH01 to PH07 are done (0.7.0 accepted in
   reviews/R11-acceptance.md); PH08 (plans/P09-ffi-speed.md, versions
-  0.7.1 to 0.8.0) is in progress with Steps 15 to 17 done (W29 to W31;
-  Step 17 awaits Claude review). arch/jit.md and arch/ffi.md describe
-  the runtime, and W5 to W31 record how it came about.
+  0.7.1 to 0.8.0) is in progress with Steps 15 to 18 done (W29 to W32;
+  Steps 17 and 18 await Claude review). arch/jit.md and arch/ffi.md
+  describe the runtime, and W5 to W32 record how it came about.
+
+  P09 step 18 (W32, 0.7.4) added compiled C-call stubs for FFI calls
+  with at most six integer, bool or non-callback pointer arguments and
+  an integer, bool, pointer or void result. Exposed tmf_ccall and
+  tmf_ptrcompat and added a cached cstub/cstub_state pair on CType in
+  src/ffi/ctype.h (keeping build/lua55/ffi.so independent of src/jit/).
+  Added tmj_buildffistub in src/jit/tmj_x64.dasc to generate one small
+  x86-64 register-loading and call stub per eligible function type in
+  the JIT code arena (tail-calling for void/ptr/64-bit returns and
+  extending narrow integer/bool returns, keeping no Lua stack address
+  across the call). Hooked fastffi into tmj_h_call in
+  src/jit/tmj_helpers.c to recognize tmf_ccall closures, convert args
+  before mutating state, preserve errno and callback state
+  (running/pending), recompute stack pointers after the call, and handle
+  all result-count modes (c == 0, 1, 2, >2) and open arg lists (b == 0).
+  Variadic functions, callbacks, floats, structs, >6 args, and hooks
+  stay on the general path. ffi-int dropped from 0.119s to 0.036s
+  (-69.7%, 4.16x vs lua 5.5) and ffi-str from 0.116s to 0.039s (-66.4%,
+  3.60x vs lua 5.5), lifting the 17-benchmark geometric mean from 2.71x
+  to 3.09x with no regressions over 5%. Added
+  tests/programs/ffi-call-fast.lua and tests/ffi/fastcall.lua; make
+  test, make sanitize, make bench, and idol-check pass. Stopped for
+  Claude review.
 
   P09 step 17 (W31, 0.7.3) added FFI scalar member and element access
   in compiled code for OP_GETFIELD, OP_SETFIELD, OP_GETTABLE,
@@ -107,37 +130,36 @@ STATE
 
 NEXT
 
-  1. Claude review of P09 step 17 (0.7.3, W31), then P09 step 18
-     (version 0.7.4, plans/P09-ffi-speed.md): C calls in compiled code
-     (small per-function-type stub for <=6 integer/pointer args and
-     integer/pointer/void result, recognized by tmj_h_call, preserving
-     errno and callback safety).
+  1. Claude review of P09 steps 17 and 18 (0.7.3–0.7.4, W31–W32), then
+     P09 step 19 (version 0.8.0, plans/P09-ffi-speed.md): repeat P06
+     measurements, update arch/ffi.md, arch/jit.md and the benchmark
+     table, and close PH08.
 
 
 BENCHMARKS
 
-  Version 0.7.3, median of five runs on one machine, in seconds.
-  Measured 2026-12-17 with make bench (geometric mean 2.71x vs lua
+  Version 0.7.4, median of five runs on one machine, in seconds.
+  Measured 2026-12-17 with make bench (geometric mean 3.09x vs lua
   5.5 across 17 benchmarks).
 
               tam-moon  lua5.5  vs lua
-  calls          0.057   0.141   2.45x
-  float-loop     0.035   0.324   9.33x
-  sieve          0.049   0.144   2.93x
+  calls          0.057   0.141   2.46x
+  float-loop     0.035   0.324   9.34x
+  sieve          0.049   0.144   2.96x
   fields         0.090   0.444   4.93x
-  methods        0.290   0.683   2.36x
-  closures       0.408   0.468   1.15x
-  strings        1.605   1.534   0.96x
-  patterns       0.129   0.129   1.00x
-  sort           0.081   0.095   1.17x
-  byte-scan      0.090   0.329   3.67x
-  bits           0.072   0.250   3.48x
-  ffi-int        0.119   0.160   1.35x
-  ffi-str        0.116   0.148   1.27x
-  ffi-member     0.010   0.279  28.49x
-  ffi-array      0.011   0.272  24.26x
-  ffi-new        0.064   0.072   1.12x
-  ffi-string     0.071   0.094   1.33x
+  methods        0.290   0.705   2.43x
+  closures       0.413   0.471   1.14x
+  strings        1.571   1.526   0.97x
+  patterns       0.128   0.128   1.00x
+  sort           0.080   0.094   1.18x
+  byte-scan      0.089   0.332   3.72x
+  bits           0.070   0.249   3.57x
+  ffi-int        0.036   0.150   4.16x
+  ffi-str        0.039   0.141   3.60x
+  ffi-member     0.010   0.275  28.05x
+  ffi-array      0.011   0.272  24.28x
+  ffi-new        0.061   0.070   1.15x
+  ffi-string     0.071   0.090   1.26x
 
 
 WAITING FOR FRED

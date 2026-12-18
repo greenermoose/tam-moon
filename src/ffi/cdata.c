@@ -429,7 +429,7 @@ static int tmf_innercompat(const CType *te, const CType *se, int cast) {
 /* element type and its constness come from how the source decays: a   */
 /* pointer decays to its element, an array to its element type, and a  */
 /* struct or union to itself. Dropping const needs a cast.            */
-static int tmf_ptrcompat(const CData *cd, const CType *te, int cast) {
+int tmf_ptrcompat(const CData *cd, const CType *te, int cast) {
     const CType *st = cd->type;
     const CType *se;
     int sconst;

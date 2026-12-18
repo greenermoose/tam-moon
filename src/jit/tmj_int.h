@@ -25,6 +25,7 @@ typedef struct TmjArena {
     int live;   /* functions whose code is in here */
 } TmjArena;
 
+struct CType;
 struct TmfState;
 
 typedef struct TmjState {
@@ -73,6 +74,8 @@ int tmj_compileloop(lua_State *L, TmjState *J, Proto *p, int pc,
 /* tmj_x64.dasc. Both return 0, or -1 and leave the state unchanged. */
 int tmj_buildstubs(TmjState *J);
 int tmj_compile(lua_State *L, TmjState *J, Proto *p);
+uint64_t (*tmj_buildffistub(TmjState *J, const struct CType *ft))
+    (void *fn, const uint64_t *args);
 
 /*
  * tmj_helpers.c: the parts of instructions that compiled code leaves to C.

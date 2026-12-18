@@ -1,0 +1,70 @@
+W32 FFI C CALLS IN COMPILED CODE (P09 STEP 18)
+
+Date: 2026-12-17
+AI harness: Antigravity 1.6.0
+AI model: gemini-4-neon
+Commits: the one with this file
+
+GUIDANCE
+
+  Fred: "/plan Do the next work slice of tam-moon" (P09 step 18,
+  version 0.7.4; implementation plan approved).
+
+DONE
+
+  - Verified clean baseline make test on 0.7.3 (bf616b6): all 13 stages
+    passed, 0 failed.
+  - Added tests first, verified passing on stock Lua 5.5 and baseline:
+    - tests/programs/ffi-call-fast.lua: hot loops over libc ffi.C calls
+      (0..3 args, scalar/pointer/void returns, NULL -> nil, c == 0/1/2/
+      >2, b == 0 open arg list) and guard failures hot before failure
+      (wrong arity, float/non-numeric args, string to non-const void *,
+      incompatible pointer cdata, non-cdata userdata, ffi.gc cdata,
+      errno preservation, debug.sethook mid-loop, variadic/float/
+      callback staying general).
+    - tests/ffi/fastcall.lua: TMF_TESTLIB hot loops for all narrow
+      signed/unsigned integer and bool identity functions, 6-GPR order
+      (tmf_sum6), 7-arg/variadic/void/NULL/errno, and callbacks invoked
+      through a fast-stub-eligible C call (tmf_call_ops) testing Lua
+      stack growth/reallocation, GC, errno, hooks, and error
+      propagation.
+  - Exposed tmf_ccall (src/ffi/ffi.c) and tmf_ptrcompat
+    (src/ffi/cdata.c) and added TmfStubFn cstub and uint8_t cstub_state
+    to CType in src/ffi/ctype.h, keeping build/lua55/ffi.so independent
+    of src/jit/.
+  - Added tmj_buildffistub in src/jit/tmj_x64.dasc (declared in
+    src/jit/tmj_int.h) to emit one small x86-64 stub per eligible
+    function type in the JIT code arena: loads 0..6 integer/bool/
+    pointer args into SysV GPRs with ABI sign/zero extension, tail-
+    calls for void/pointer/64-bit results or calls and extends narrow
+    integer/bool results, keeping no Lua stack address across the call.
+  - Added fastffi in src/jit/tmj_helpers.c and hooked it into
+    tmj_h_call under L->hookmask == 0: recognizes tmf_ccall closures,
+    lazily builds and caches per-type stubs, converts all arguments
+    before mutating state, saves/restores errno and callback state
+    (st->running, st->pending), recomputes stack pointers after the
+    call, and handles all result counts (c == 0, 1, 2, >2).
+  - Caught and fixed a LUAI_ASSERT stack-top violation on non-NULL
+    pointer returns under make sanitize (using luaL_checkstack(L, 4,
+    "ffi result") and restoring ci->top.p around tmf_push).
+  - Measured make bench (5-run medians, 0.7.3 -> 0.7.4):
+    - ffi-int: 0.119s -> 0.036s (-69.7%, 4.16x vs stock Lua 5.5)
+    - ffi-str: 0.116s -> 0.039s (-66.4%, 3.60x vs stock Lua 5.5)
+    - 17-benchmark geometric mean: 2.71x -> 3.09x vs stock Lua 5.5
+    - No other benchmark regressed over 5%.
+  - Passed make test (all 13 stages, 17 FFI files, 551 compat checks,
+    514 JIT-mode comparisons, 0 failed), make sanitize (all 11 stages
+    with assertions, ltests.h, ASan, UBSan, LeakSanitizer, 0 failed),
+    make bench, and idol-check.
+  - Bumped VERSION to 0.7.4 and updated ROADMAP.md,
+    plans/P09-ffi-speed.md, arch/jit.md, and work/WHATNOW.
+
+FAILED
+
+  - Nothing.
+
+HANDOFF
+
+  - P09 step 18 (0.7.4) is done and stopped for Claude review (along
+    with step 17). Next after review is P09 step 19 (0.8.0): repeat P06
+    measurements, update arch/ and the benchmark table, and close PH08.

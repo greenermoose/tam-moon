@@ -1,6 +1,6 @@
 # P09: FFI speed (PH08)
 
-- **Status:** in progress (PH08, versions `0.7.1`–`0.8.0`; steps 15–17 done).
+- **Status:** in progress (PH08, versions `0.7.1`–`0.8.0`; steps 15–18 done).
 - **Goal:** make C calls and cdata access faster on real Lua 5.5 scripts.
 
 Read `plans/P07-working-rules.md`, `arch/ffi.md`, `arch/jit.md` and "How to
@@ -61,7 +61,7 @@ index that is a float, and a value that does not convert.
 
 ## Step 18: C calls in compiled code (version 0.7.4)
 
-Status: not started.
+Status: done (2026-12-17, W32; awaiting Claude review).
 
 For a function with at most six integer or pointer arguments and an
 integer, pointer or void result, generate one small stub per function type

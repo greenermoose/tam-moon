@@ -40,11 +40,22 @@ directly before calling `luaV_finishget`/`luaV_finishset`).
 A call to a compiled Lua function is inline: it fills in the next
 `CallInfo` and jumps. Other calls go through `tmj_h_call`, which does
 `string.byte`, `math.floor`, and the usual integer cases of `bit.tobit`,
-`band`, `bor`, `bxor`, `bnot`, `lshift`, `rshift` and `ror` by address.
-A script that replaces any of these functions gets its own version.
-A shortcut can take arguments up to the Lua stack top and publish its one
-result as an open result list for the next instruction. Hooks, limited
-stack room, and inputs outside the shortcut's usual case use normal calls.
+`band`, `bor`, `bxor`, `bnot`, `lshift`, `rshift` and `ror` by address,
+and also recognizes `ffi.C` C closures (`tmf_ccall`) whose function type
+takes at most six integer, bool or non-callback pointer arguments and
+returns an integer, bool, pointer or `void`. For each eligible function
+type, `tmj_buildffistub` in `tmj_x64.dasc` generates one small x86-64
+stub in the JIT code arena that loads the active argument registers with
+ABI sign/zero extension and calls the C function (keeping no Lua stack
+address across the call). `tmj_h_call` converts arguments before calling,
+saves and restores `errno` and callback state (`running`/`pending`)
+around the stub, and recomputes stack pointers afterwards in case a
+callback moved the Lua stack. Variadic functions, callbacks, floats,
+structs, hooks, limited stack room, and inputs outside the shortcut's
+usual case use normal calls. A script that replaces any of the Lua
+library functions gets its own version. A shortcut can take arguments up
+to the Lua stack top and publish its result as an open result list for
+the next instruction.
 
 Shortcuts for `pairs`/`ipairs` loops and for fields inherited through
 `__index` were considered in PH05 and deferred: profiles of real scripts

@@ -415,7 +415,7 @@ int tmf_callfun(lua_State *L, const CType *ft, void *fn, int first) {
 
 /* A declared function from a library: upvalues are the library, the
  * function type as light userdata and its address as light userdata. */
-static int tmf_ccall(lua_State *L) {
+int tmf_ccall(lua_State *L) {
     TmfLib *lib = lua_touserdata(L, lua_upvalueindex(1));
     const CType *ft = lua_touserdata(L, lua_upvalueindex(2));
     void *fn = lua_touserdata(L, lua_upvalueindex(3));

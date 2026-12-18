@@ -9,6 +9,7 @@
 
 #if TMJ_ENABLED
 
+#include <errno.h>
 #include <string.h>
 
 #include "ffi/bit.h"
@@ -17,6 +18,7 @@
 #include "jit/tmj_x64.h"
 
 #include "lapi.h"
+#include "lauxlib.h"
 #include "ldebug.h"
 #include "ldo.h"
 #include "lfunc.h"
@@ -931,20 +933,286 @@ static int fastcall(lua_State *L, StkId ra, int nargs) {
     return fastbit(f, ra, nargs);
 }
 
+static int ffi_int_size_ok(size_t sz) {
+    return sz == 1 || sz == 2 || sz == 4 || sz == 8;
+}
+
+static int ffi_eligible(const CType *bft) {
+    const CType *rt;
+    int idx;
+
+    if (bft == NULL || bft->kind != CT_FUNC || bft->isvararg ||
+        bft->nfields < 0 || bft->nfields > 6) {
+        return 0;
+    }
+    rt = bft->elem != NULL ? tmf_base(bft->elem) : NULL;
+    if (rt == NULL) {
+        return 0;
+    }
+    if (rt->kind == CT_INT || rt->kind == CT_ENUM) {
+        if (!ffi_int_size_ok(rt->size)) {
+            return 0;
+        }
+    } else if (rt->kind == CT_BOOL) {
+        if (rt->size != 1) {
+            return 0;
+        }
+    } else if (rt->kind != CT_VOID && rt->kind != CT_PTR) {
+        return 0;
+    }
+    for (idx = 0; idx < bft->nfields; idx++) {
+        const CType *pt = bft->fields[idx].type;
+        const CType *bt = pt != NULL ? tmf_base(pt) : NULL;
+
+        if (bt == NULL) {
+            return 0;
+        }
+        if (bt->kind == CT_INT || bt->kind == CT_ENUM) {
+            if (!ffi_int_size_ok(bt->size)) {
+                return 0;
+            }
+        } else if (bt->kind == CT_BOOL) {
+            if (bt->size != 1) {
+                return 0;
+            }
+        } else if (bt->kind == CT_PTR) {
+            if (pt->elem == NULL || pt->elem->kind == CT_FUNC) {
+                return 0;
+            }
+        } else {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int ffi_convert_arg(const TmfState *st, const CType *pt,
+                           const TValue *v, uint64_t *out) {
+    const CType *bt = tmf_base(pt);
+
+    if (bt->kind == CT_INT || bt->kind == CT_ENUM) {
+        if (ttisinteger(v)) {
+            *out = (uint64_t)ivalue(v);
+            return 1;
+        }
+        if (ttisboolean(v)) {
+            *out = !l_isfalse(v) ? 1u : 0u;
+            return 1;
+        }
+        return 0;
+    }
+    if (bt->kind == CT_BOOL) {
+        if (ttisboolean(v)) {
+            *out = !l_isfalse(v) ? 1u : 0u;
+            return 1;
+        }
+        if (ttisinteger(v)) {
+            *out = ivalue(v) != 0 ? 1u : 0u;
+            return 1;
+        }
+        return 0;
+    }
+    /* CT_PTR */
+    {
+        const CType *te = pt->elem;
+
+        if (ttisnil(v)) {
+            *out = 0;
+            return 1;
+        }
+        if (ttislightuserdata(v)) {
+            *out = (uint64_t)(uintptr_t)pvalue(v);
+            return 1;
+        }
+        if (ttisstring(v)) {
+            if (te->isconst &&
+                (te->kind == CT_VOID ||
+                 (te->kind == CT_INT && te->size == 1))) {
+                *out = (uint64_t)(uintptr_t)(const void *)getstr(tsvalue(v));
+                return 1;
+            }
+            return 0;
+        }
+        if (ttisfulluserdata(v)) {
+            Udata *u = uvalue(v);
+            const void *mt = u->metatable;
+            const CData *cd;
+            void *p;
+
+            if (mt != st->mt_cdata && mt != st->mt_cdata_gc) {
+                return 0;
+            }
+            cd = (const CData *)getudatamem(u);
+            if (!tmf_ptrcompat(cd, te, 0)) {
+                return 0;
+            }
+            if (cd->type->kind == CT_PTR || cd->type->kind == CT_FUNC) {
+                memcpy(&p, cd->addr, sizeof p);
+            } else {
+                p = cd->addr;
+            }
+            *out = (uint64_t)(uintptr_t)p;
+            return 1;
+        }
+        return 0;
+    }
+}
+
+/* Fast path for ffi.C C-closure calls with <=6 integer/pointer args and
+ * integer/pointer/void result. Refuses before changing state on any miss. */
+static int fastffi(lua_State *L, const Instruction *pc, StkId ra,
+                   int nargs, int c) {
+    const CClosure *cl = clCvalue(s2v(ra));
+    TmjState *J = G(L)->jit;
+    TmfState *st;
+    const CType *ft;
+    CType *bft;
+    const CType *rt;
+    void *fn;
+    CallInfo *ci;
+    StkId calltop;
+    uint64_t args[6];
+    uint64_t res;
+    lua_State *oldrunning;
+    int oldpending;
+    int pending;
+    int *errp;
+    int idx;
+    int nres;
+
+    if (cl->f != tmf_ccall || cl->nupvalues < 3 ||
+        J->mode == TMJ_MODE_OFF) {
+        return 0;
+    }
+    if (!ttislightuserdata(&cl->upvalue[1]) ||
+        !ttislightuserdata(&cl->upvalue[2])) {
+        return 0;
+    }
+    ft = (const CType *)pvalue(&cl->upvalue[1]);
+    fn = pvalue(&cl->upvalue[2]);
+    if (ft == NULL || fn == NULL) {
+        return 0;
+    }
+    st = find_ffi_state(L, J);
+    if (st == NULL) {
+        return 0;
+    }
+    bft = (CType *)tmf_base(ft);
+    if (nargs != bft->nfields) {
+        return 0;
+    }
+    if (l_unlikely(bft->cstub_state == 0)) {
+        if (ffi_eligible(bft)) {
+            TmfStubFn stub = tmj_buildffistub(J, bft);
+            if (stub != NULL) {
+                bft->cstub = stub;
+                bft->cstub_state = 1;
+            } else {
+                bft->cstub_state = 2;
+            }
+        } else {
+            bft->cstub_state = 2;
+        }
+    }
+    if (bft->cstub_state != 1) {
+        return 0;
+    }
+    ci = L->ci;
+    calltop = ra + 1 + nargs;
+    if (calltop < ci->top.p) {
+        calltop = ci->top.p;
+    }
+    if (L->stack_last.p - calltop <= LUA_MINSTACK) {
+        return 0;
+    }
+    for (idx = 0; idx < nargs; idx++) {
+        if (!ffi_convert_arg(st, bft->fields[idx].type,
+                             s2v(ra + 1 + idx), &args[idx])) {
+            return 0;
+        }
+    }
+    ci->u.l.savedpc = pc + 1;
+    L->top.p = calltop;
+    oldrunning = st->running;
+    oldpending = st->pending;
+    st->running = L;
+    st->pending = TMF_NOERROR;
+    errp = &errno;
+    *errp = st->err;
+    res = bft->cstub(fn, args);
+    st->err = *errp;
+    pending = st->pending;
+    st->pending = oldpending;
+    st->running = oldrunning;
+    if (l_unlikely(pending != TMF_NOERROR)) {
+        if (pending == TMF_ERRORONTOP) {
+            lua_error(L);
+        }
+        luaL_error(L, "stack overflow in callback");
+    }
+    /* A callback may have moved the Lua stack; recompute ra. */
+    ci = L->ci;
+    ra = ci->func.p + 1 + GETARG_A(*pc);
+    rt = tmf_base(bft->elem);
+    nres = rt->kind == CT_VOID ? 0 : 1;
+    if (c != 1) {
+        if (nres == 1) {
+            if (rt->kind == CT_PTR) {
+                if (res == 0) {
+                    setnilvalue(s2v(ra));
+                } else {
+                    void *p = (void *)(uintptr_t)res;
+                    ptrdiff_t oldtop = ci->top.p - ci->func.p;
+                    luaL_checkstack(L, 4, "ffi result");
+                    tmf_push(L, bft->elem, &p, 0);
+                    ci = L->ci;
+                    ra = ci->func.p + 1 + GETARG_A(*pc);
+                    setobjs2s(L, ra, L->top.p - 1);
+                    ci->top.p = ci->func.p + oldtop;
+                }
+            } else if (rt->kind == CT_BOOL) {
+                if (res != 0) {
+                    setbtvalue(s2v(ra));
+                } else {
+                    setbfvalue(s2v(ra));
+                }
+            } else {
+                setivalue(s2v(ra), (lua_Integer)res);
+            }
+        }
+        if (c > 1) {
+            int k;
+            for (k = nres; k < c - 1; k++) {
+                setnilvalue(s2v(ra + k));
+            }
+        }
+    }
+    L->top.p = c == 0 ? ra + nres : ci->top.p;
+    return 1;
+}
+
 TmjTarget tmj_h_call(lua_State *L, const Instruction *pc) {
     FRAME();
     int b = GETARG_B(i);
     int c = GETARG_C(i);
     CallInfo *newci;
 
-    if (ttislcf(s2v(ra)) && (c == 2 || c == 0) && L->hookmask == 0) {
-        int nargs = (b != 0 ? b : cast_int(L->top.p - ra)) - 1;
+    if (L->hookmask == 0) {
+        if (ttislcf(s2v(ra)) && (c == 2 || c == 0)) {
+            int nargs = (b != 0 ? b : cast_int(L->top.p - ra)) - 1;
 
-        if (fastcall(L, ra, nargs)) {
-            if (c == 0) {
-                L->top.p = ra + 1;
+            if (fastcall(L, ra, nargs)) {
+                if (c == 0) {
+                    L->top.p = ra + 1;
+                }
+                return NULL;
             }
-            return NULL;
+        } else if (ttisCclosure(s2v(ra))) {
+            int nargs = (b != 0 ? b : cast_int(L->top.p - ra)) - 1;
+
+            if (fastffi(L, pc, ra, nargs, c)) {
+                return NULL;
+            }
         }
     }
 

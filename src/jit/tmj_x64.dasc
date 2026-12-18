@@ -1857,4 +1857,112 @@ int tmj_buildstubs(TmjState *J) {
     return 0;
 }
 
+/*
+ * Generate one small stub per eligible FFI function type:
+ *   uint64_t stub(void *fn, const uint64_t *args)
+ * Loads 0..6 integer/pointer arguments into SysV GPRs with ABI extension,
+ * calls fn, and extends narrow integer/bool results. Keeps no Lua stack
+ * address across the call.
+ */
+TmfStubFn tmj_buildffistub(TmjState *J, const CType *ft) {
+    static const int arg_regs[6] = {7, 6, 2, 1, 8, 9};
+    const CType *bft = tmf_base(ft);
+    const CType *rt = tmf_base(bft->elem);
+    int nf = bft->nfields;
+    Ctx ctx, *C = &ctx;
+    void *globals[TMJ_G__MAX];
+    TmjArena *arena = NULL;
+    TmfStubFn stub = NULL;
+    size_t size;
+    int idx;
+
+    memset(C, 0, sizeof *C);
+    memset(globals, 0, sizeof globals);
+    dasm_init(Dst, DASM_MAXSECTION);
+    dasm_setupglobal(Dst, globals, TMJ_G__MAX);
+    dasm_setup(Dst, tmj_actions);
+    |.code
+    |  mov rax, rdi
+    if (nf > 0) {
+        |  mov r10, rsi
+    }
+    for (idx = 0; idx < nf; idx++) {
+        const CType *bt = tmf_base(bft->fields[idx].type);
+        int reg = arg_regs[idx];
+        int ofs = idx * 8;
+
+        if (bt->kind == CT_PTR || bt->size == 8) {
+            |  mov Rq(reg), [r10 + ofs]
+        } else if (bt->kind == CT_BOOL) {
+            |  movzx Rd(reg), byte [r10 + ofs]
+        } else if (bt->size == 4) {
+            if (bt->isunsigned) {
+                |  mov Rd(reg), dword [r10 + ofs]
+            } else {
+                |  movsxd Rq(reg), dword [r10 + ofs]
+            }
+        } else if (bt->size == 2) {
+            if (bt->isunsigned) {
+                |  movzx Rd(reg), word [r10 + ofs]
+            } else {
+                |  movsx Rq(reg), word [r10 + ofs]
+            }
+        } else {
+            if (bt->isunsigned) {
+                |  movzx Rd(reg), byte [r10 + ofs]
+            } else {
+                |  movsx Rq(reg), byte [r10 + ofs]
+            }
+        }
+    }
+    if (rt->kind == CT_VOID || rt->kind == CT_PTR ||
+        ((rt->kind == CT_INT || rt->kind == CT_ENUM) && rt->size == 8)) {
+        |  jmp rax
+    } else {
+        |  sub rsp, 8
+        |  call rax
+        if (rt->kind == CT_BOOL) {
+            |  test al, al
+            |  setne al
+            |  movzx eax, al
+        } else if (rt->size == 4) {
+            if (rt->isunsigned) {
+                |  mov eax, eax
+            } else {
+                |  movsxd rax, eax
+            }
+        } else if (rt->size == 2) {
+            if (rt->isunsigned) {
+                |  movzx eax, ax
+            } else {
+                |  movsx rax, ax
+            }
+        } else {
+            if (rt->isunsigned) {
+                |  movzx eax, al
+            } else {
+                |  movsx rax, al
+            }
+        }
+        |  add rsp, 8
+        |  ret
+    }
+    if (dasm_link(Dst, &size) == DASM_S_OK) {
+        uint8_t *mc = tmj_malloc(J, size, &arena);
+        if (mc != NULL) {
+            int ok = dasm_encode(Dst, mc) == DASM_S_OK;
+            if (tmj_mcommit(arena) != 0) {
+                abort();   /* other functions' code is in there too */
+            }
+            if (ok) {
+                memcpy(&stub, &mc, sizeof stub);
+            } else {
+                tmj_mfree(arena);
+            }
+        }
+    }
+    dasm_free(Dst);
+    return stub;
+}
+
 #endif

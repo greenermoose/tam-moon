@@ -4,7 +4,7 @@ Write one Lua 5.5 script and run it unchanged under stock `lua` or
 `tam-moon`. Retire LuaJIT dependencies. Choose the faster correct
 runner for each script on representative workloads.
 
-- **Current version:** `0.7.3` (branch `dev`)
+- **Current version:** `0.7.4` (branch `dev`)
 - **Progress:** 7 of 8 phases done (PH08 in progress).
 - **Versioning:** each phase ends at a minor version; patch versions are
   fixes and steps inside a phase.
@@ -102,7 +102,7 @@ runner for each script on representative workloads.
 | **0.7.1** | Six FFI benchmarks in `tests/bench/`, medians vs stock Lua 5.5, and `perf` profiles | Done (2026-12-17) |
 | **0.7.2** | Cheaper general FFI path in `src/ffi/` | Done (2026-12-17) |
 | **0.7.3** | FFI struct members and array elements in compiled code | Done (2026-12-17) |
-| **0.7.4** | C calls in compiled code | Not started |
+| **0.7.4** | C calls in compiled code | Done (2026-12-17) |
 | **0.8.0** | Repeat P06 measurements, update `arch/` and benchmark table | Not started |
 
 PH07 (0.7.0) remains the accepted compatibility baseline. On 2026-12-17

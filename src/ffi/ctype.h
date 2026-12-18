@@ -22,6 +22,7 @@
 */
 
 #include <stddef.h>
+#include <stdint.h>
 
 #include "lua.h"
 
@@ -43,6 +44,8 @@ typedef struct TmfFieldCache {
 
 struct TmfCallPlan;
 
+typedef uint64_t (*TmfStubFn)(void *fn, const uint64_t *args);
+
 typedef struct CField {
     char *name;            /* NULL for an anonymous struct or union */
     struct CType *type;
@@ -62,6 +65,8 @@ typedef struct CType {
     struct CType *orig;    /* const copy of a tagged type: the original */
     struct TmfFieldCache *fcache; /* member lookup cache by interned name */
     struct TmfCallPlan *cplan;    /* precomputed ABI argument placement */
+    TmfStubFn cstub;              /* JIT call stub, if built */
+    uint8_t cstub_state;          /* 0: untested, 1: ready, 2: general only */
 } CType;
 
 typedef struct TmfBlock {
@@ -182,6 +187,8 @@ int tmf_ffi_gc(lua_State *L);
 int tmf_callfun(lua_State *L, const CType *ft, void *fn, int first);
 int tmf_callfun_st(lua_State *L, TmfState *st, const CType *ft, void *fn,
                    int first);
+int tmf_ccall(lua_State *L);
+int tmf_ptrcompat(const CData *cd, const CType *te, int cast);
 int tmf_cdata_size(lua_State *L, int idx, size_t *out);
 int tmf_cfuncaddr(lua_State *L, int idx, void **addr,
                   const CType **ft);
