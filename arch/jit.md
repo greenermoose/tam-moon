@@ -106,9 +106,12 @@ switch it, and `jit.status()` returns the mode and a table of counts.
 
 ## Testing
 
-`make test` runs the official tests in all three modes. It then compares
-the output of about 500 small programs between modes.
-`tests/programs/types.lua` changes types, bounds and table shapes inside
-hot loops. `make sanitize` repeats this with Lua's internal assertions and
-with address and undefined-behavior checks. Those see the C code; they do
-not see inside generated code.
+`make test` runs the official tests in all three modes, the FFI and
+stock Lua 5.5 compatibility suites (`tests/ffi/run.sh`,
+`tests/compat/run.sh`), and compares the output of over 500 small
+programs between modes. `tests/programs/types.lua` changes types,
+bounds and table shapes inside hot loops; `tests/programs/ffi-fast.lua`
+and `tests/programs/ffi-call-fast.lua` exercise every FFI scalar and
+call guard before and after failure. `make sanitize` repeats this with
+Lua's internal assertions and with address and undefined-behavior
+checks. Those see the C code; they do not see inside generated code.

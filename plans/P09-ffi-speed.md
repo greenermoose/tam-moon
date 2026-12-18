@@ -1,6 +1,6 @@
 # P09: FFI speed (PH08)
 
-- **Status:** in progress (PH08, versions `0.7.1`–`0.8.0`; steps 15–18 done).
+- **Status:** done (2026-12-18; PH08, versions `0.7.1`–`0.8.0`).
 - **Goal:** make C calls and cdata access faster on real Lua 5.5 scripts.
 
 Read `plans/P07-working-rules.md`, `arch/ffi.md`, `arch/jit.md` and "How to
@@ -45,7 +45,7 @@ This helps code that is not hot too, which is most of what scripts do.
 
 ## Step 17: members and elements in compiled code (version 0.7.3)
 
-Status: done (2026-12-17, W31; awaiting Claude review).
+Status: done (2026-12-17, W31; reviewed in R12, fixed in 0.7.5 / W33).
 
 Add shortcuts to the helpers for `OP_GETFIELD`, `OP_SETFIELD`,
 `OP_GETTABLE`, `OP_SETTABLE`, `OP_GETI` and `OP_SETI` when the object is a
@@ -61,7 +61,7 @@ index that is a float, and a value that does not convert.
 
 ## Step 18: C calls in compiled code (version 0.7.4)
 
-Status: done (2026-12-17, W32; awaiting Claude review).
+Status: done (2026-12-17, W32; reviewed in R12, fixed in 0.7.5 / W33).
 
 For a function with at most six integer or pointer arguments and an
 integer, pointer or void result, generate one small stub per function type
@@ -76,7 +76,7 @@ address across it.
 
 ## Step 19: finish (version 0.8.0)
 
-Status: not started.
+Status: done (2026-12-18, W34, `reviews/R13-ffi-speed.md`).
 
 Repeat the P06 measurements. Update `arch/ffi.md`, `arch/jit.md` and the
 results table.

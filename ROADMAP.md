@@ -4,8 +4,8 @@ Write one Lua 5.5 script and run it unchanged under stock `lua` or
 `tam-moon`. Retire LuaJIT dependencies. Choose the faster correct
 runner for each script on representative workloads.
 
-- **Current version:** `0.7.5` (branch `dev`)
-- **Progress:** 7 of 8 phases done (PH08 in progress).
+- **Current version:** `0.8.0` (branch `dev`)
+- **Progress:** 8 of 8 phases done.
 - **Versioning:** each phase ends at a minor version; patch versions are
   fixes and steps inside a phase.
 
@@ -20,7 +20,7 @@ runner for each script on representative workloads.
 | **PH05** | 0.5.0 | Speed up what real scripts need | [P05-fast-paths.md](plans/P05-fast-paths.md) | Done (2026-12-16) |
 | **PH06** | 0.6.0 | Compare unchanged Lua 5.5 scripts with both runners | [P06-migration-pilot.md](plans/P06-migration-pilot.md) | Done (2026-12-16) |
 | **PH07** | 0.7.0 | Prove compatibility, installation and a real speedup | [P10-runner-acceptance.md](plans/P10-runner-acceptance.md) | Done (2026-12-16) |
-| **PH08** | 0.7.1–0.8.0 | Speed up FFI calls and cdata access | [P09-ffi-speed.md](plans/P09-ffi-speed.md) | In progress |
+| **PH08** | 0.7.1–0.8.0 | Speed up FFI calls and cdata access | [P09-ffi-speed.md](plans/P09-ffi-speed.md) | Done (2026-12-18) |
 
 ## Decided
 
@@ -104,7 +104,7 @@ runner for each script on representative workloads.
 | **0.7.3** | FFI struct members and array elements in compiled code | Done (2026-12-17) |
 | **0.7.4** | C calls in compiled code | Done (2026-12-17) |
 | **0.7.5** | Fixes and simplifications from the steps 16–18 review ([R12](reviews/R12-ffi-steps-16-18.md)) | Done (2026-12-18) |
-| **0.8.0** | Repeat P06 measurements, update `arch/` and benchmark table | Not started |
+| **0.8.0** | Repeat P06 measurements, update `arch/` and benchmark table ([R13](reviews/R13-ffi-speed.md)) | Done (2026-12-18) |
 
 PH07 (0.7.0) remains the accepted compatibility baseline. On 2026-12-17
 Fred opened PH08 to execute [P09](plans/P09-ffi-speed.md) with per-step

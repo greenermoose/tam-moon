@@ -3,7 +3,7 @@ WHATNOW
 What tam-moon is doing now and what comes next. Read this first; revise
 it at the end of every session (work/README-work).
 
-Updated: 2026-12-18, with W33
+Updated: 2026-12-18, with W34
 
 
 STATE
@@ -13,166 +13,90 @@ STATE
   and bit, matching FFI tests and tools/compare-script (see README).
   The original LuaJIT pilot is historical evidence only.
 
-  Version 0.7.5 on dev. PH01 to PH07 are done (0.7.0 accepted in
-  reviews/R11-acceptance.md); PH08 (plans/P09-ffi-speed.md, versions
-  0.7.1 to 0.8.0) is in progress with Steps 15 to 18 done (W29 to W32)
-  and reviewed (reviews/R12-ffi-steps-16-18.md). arch/jit.md and
-  arch/ffi.md describe the runtime, and W5 to W33 record how it came
-  about.
+  Version 0.8.0 on dev. All 8 phases (PH01 to PH08) are done. PH07
+  (0.7.0) established the accepted compatibility baseline in
+  reviews/R11-acceptance.md, and PH08 (plans/P09-ffi-speed.md,
+  versions 0.7.1 to 0.8.0) completed FFI speed work across steps 15
+  to 19 (W29 to W34), reviewed in reviews/R12-ffi-steps-16-18.md and
+  closed in reviews/R13-ffi-speed.md. arch/jit.md and arch/ffi.md
+  describe the runtime, and W5 to W34 record how it came about.
 
-  The R12 review (W33, 0.7.5) found nothing that breaks a program.
-  Fixed: stubs now go in small permanent arenas of their own
-  (tmj_mallocperm) instead of pinning function arenas; fastffi's
-  callback stack error carries no position, like the general path;
-  one shared member cache lookup in src/ffi/ctype.h. Simplified:
-  tmf_callfun_st has one argument path (the call plan, tmf_noplan for
-  errors), and the JIT's scalar helpers all use cdata_kind.
+  P09 step 19 (W34, 0.8.0, reviews/R13-ffi-speed.md) closed PH08 on
+  the exact R12-reviewed 0.7.5 code (zero src/ changes; R12 finding 7
+  skipped per Fred). Verified all three P09 acceptance criteria:
+  - The four R6 FFI operations (5M ops each) run in 2.2%-10.5% of
+    their 0.5.0 time (abs 0.095s vs 0.899s, strlen 0.103s vs 1.013s,
+    p.x 0.024s vs 1.087s, a[j] 0.028s vs 1.039s), well under 1/3.
+  - Repeated P06 verification on clean HEAD archives of tam-bud,
+    tam-alot, and libtam (zero scratch edits needed): all unit tests
+    (libtam 9/9, lint-corpus 57/57, build-index 43/43, pipeline
+    21/21) and all generated files (3,022 assembled files, 10 index
+    files) matched byte-for-byte between stock lua 5.5.1 and
+    tam-moon 0.8.0.
+  - In 6-pair alternating timings vs a scratch 0.7.0 build, the
+    PCRE2-heavy lint-corpus.lua sped up by 10.01% (6,202 ms ->
+    5,581 ms, 6/6 pairs); build-index.lua (-1.34%, 6/6) and
+    assemble-corpus.lua (-0.67%, 5/6) also gained within their ~4.3%
+    FFI dispatch share. Against stock lua 5.5.1 (whose ffi.so also
+    gained ~10% on lint-corpus.lua from step 16), tam-moon 0.8.0 won
+    6/6 pairs on assemble-corpus.lua (1.76x), build-index.lua
+    (1.74x), and lint-corpus.lua (1.08x).
+  - Updated arch/ffi.md, arch/jit.md, ROADMAP.md, plans/P09-ffi-
+    speed.md, reviews/README-reviews, VERSION (0.8.0), and the
+    benchmark table below. make test, make sanitize, make bench, and
+    idol-check pass.
 
-  P09 step 18 (W32, 0.7.4) added compiled C-call stubs for FFI calls
-  with at most six integer, bool or non-callback pointer arguments and
-  an integer, bool, pointer or void result. Exposed tmf_ccall and
-  tmf_ptrcompat and added a cached cstub/cstub_state pair on CType in
-  src/ffi/ctype.h (keeping build/lua55/ffi.so independent of src/jit/).
-  Added tmj_buildffistub in src/jit/tmj_x64.dasc to generate one small
-  x86-64 register-loading and call stub per eligible function type in
-  the JIT code arena (tail-calling for void/ptr/64-bit returns and
-  extending narrow integer/bool returns, keeping no Lua stack address
-  across the call). Hooked fastffi into tmj_h_call in
-  src/jit/tmj_helpers.c to recognize tmf_ccall closures, convert args
-  before mutating state, preserve errno and callback state
-  (running/pending), recompute stack pointers after the call, and handle
-  all result-count modes (c == 0, 1, 2, >2) and open arg lists (b == 0).
-  Variadic functions, callbacks, floats, structs, >6 args, and hooks
-  stay on the general path. ffi-int dropped from 0.119s to 0.036s
-  (-69.7%, 4.16x vs lua 5.5) and ffi-str from 0.116s to 0.039s (-66.4%,
-  3.60x vs lua 5.5), lifting the 17-benchmark geometric mean from 2.71x
-  to 3.09x with no regressions over 5%. Added
-  tests/programs/ffi-call-fast.lua and tests/ffi/fastcall.lua; make
-  test, make sanitize, make bench, and idol-check pass. Stopped for
-  Claude review.
-
-  P09 step 17 (W31, 0.7.3) added FFI scalar member and element access
-  in compiled code for OP_GETFIELD, OP_SETFIELD, OP_GETTABLE,
-  OP_SETTABLE, OP_GETI and OP_SETI (integers up to 64 bits including
-  enums, float, double, bool). Phase A added C helper shortcuts in
-  src/jit/tmj_helpers.c (dropping ffi-member 0.245 -> 0.051s and
-  ffi-array 0.240 -> 0.044s). perf profiles then showed 93.7% of
-  ffi-member and 81.0% of ffi-array in the C helpers, so Phase B
-  extended TmjCell with cdata layout fields and emitted guarded inline
-  x86-64 scalar loads/stores in src/jit/tmj_x64.dasc (without touching
-  tmj_loop_x64.dasc). ffi-member dropped to 0.010s (28.49x vs lua 5.5)
-  and ffi-array to 0.011s (24.26x vs lua 5.5), lifting the 17-benchmark
-  geometric mean from 1.86x to 2.71x with no regressions over 5%.
-  Added tests/programs/ffi-fast.lua covering all guard-failure cases
-  hot before failure; make test, make sanitize, make bench, and
-  idol-check pass. Stopped for Claude review.
-
-  P09 step 16 (W30, 0.7.2) optimized the general FFI C path in
-  src/ffi/ only (no src/jit/, src/lua/, or src/ffi/x64.{c,h} edits),
-  benefiting both tam-moon and stock Lua 5.5 via build/lua55/ffi.so:
-  cached the two cdata metatable pointers and registry refs in
-  TmfState with lightuserdata state lookup and upvalue state in
-  metamethods/library functions, added a GC-safe 16-slot 2-probe
-  per-struct member lookup cache keyed by anchored interned string
-  pointers, and precomputed per-function ABI argument placement
-  (TmfCallPlan) while clearing only active TmfCall slots. All six FFI
-  benchmarks improved by 11.6%-45.2% on tam-moon (9.8%-48.1% on stock
-  Lua 5.5), and make test, make sanitize, and idol-check pass.
-
-  P09 step 15 (W29, 0.7.1) opened PH08 with per-step versions
-  0.7.1-0.8.0, added six FFI benchmarks (ffi-int, ffi-str, ffi-member,
-  ffi-array, ffi-new, ffi-string) to tests/bench/bench.lua with no
-  src/ changes, verified exact result parity across stock lua 5.5.1
-  and all three tam-moon JIT modes, recorded 5-run medians, and
-  profiled each benchmark with perf. Profiles confirm luaS_new,
-  tmf_asdata, luaH_getstr and tmf_field_rec dominate member/array
-  access, while tmf_callfun, tmf_call, tmf_push and tmf_state string
-  lookups dominate C calls.
-
-  P10 step 22 (W28, reviews/R11-acceptance.md) repeated P06
-  verification and 6-pair alternating timings (including a quiet-
-  machine repeat) on the exact step 21 build (68bad94): all unit tests
-  and generated files matched byte-for-byte, and all three real
-  Tamlinux corpus tasks won 6/6 pairs in both series (assemble-corpus
-  1.79x-1.81x, build-index 1.79x, lint-corpus 1.08x), while short
-  make-timer.lua remained <1 ms / noisy (keep lua). All acceptance
-  checks (make test, make sanitize, make bench, idol-check) pass.
-
-  P10 step 21 (W27) replaced the Python tools/compare-script helper
-  with a Lua 5.5 + FFI implementation, removing the last Python
-  dependency from the build and test suite. Expanded
-  tests/tools/compare-script.sh with deterministic checks for both
-  recommendations, noisy results, alternating pair order, signals, and
-  output/exit mismatches without relying on machine speed. Updated
-  Makefile install/uninstall to manage bin/tam-moon and
-  lib/lua/5.5/{ffi,bit}.so with DESTDIR and LUA_CMODDIR support, added
-  tests/install/run.sh to make test to prove staged install, out-of-
-  checkout execution through both absolute interpreter paths (pure Lua,
-  native C module, FFI callbacks), plain Lua with tam-moon absent, and
-  owned-file-only uninstall, and documented the commands in README.
-
-  P10 step 20 (W26) added tests/compat/run.sh, tests/compat/*.lua, and
-  tests/compat/native_mod.c to make test and make sanitize, comparing
-  unmodified stock Lua 5.5.1 against tam-moon (JIT off, on, always) on
-  CLI invocation, shebangs, stdin, -e, -l, --, signal status, env,
-  package paths across working directories, native modules, portable
-  runtime cases, tools/make-timer.lua, tests/programs/, and tests/luna/.
-  Running the suite under make sanitize caught an unsequenced argument
-  evaluation bug in src/ffi/bit.c (tmf_lshift and tmf_rshift reported
-  bad argument #2 instead of #1 at -O1), which was fixed and covered by
-  a regression check.
-
-  P06 step 14 (W25, reviews/R10-migration.md) compared all four step
-  12 commands on one shared Lua 5.5 source tree (including one native-
-  operator tam/sha256.lua) under stock Lua 5.5.1 and tam-moon. All
-  tests, outputs, and generated files matched byte-for-byte. tam-moon
-  won 6/6 pairs on build-index.lua (1.75x) and assemble-corpus.lua
-  (1.73x), and 5/6 on lint-corpus.lua (1.07x); make-timer.lua saves
-  <1 ms so lua stays practical. Profiles do not justify optional P09.
-
-  P06 step 13 (W23, reviews/R9-habits.md) scanned 403 Lua files across
-  13 repos: 389 compile, 79 sure sites across 51 files, ~100-120
-  estimated static edits plus runtime-only checks.
+  Earlier PH08 steps: W33 (0.7.5) fixed R12 findings (permanent stub
+  arenas tmj_mallocperm, fastffi callback stack error without line
+  number, shared member cache lookup tmf_fcache_slot/tmf_fcache_find,
+  single TmfCallPlan path, shared cdata_kind); W32 (0.7.4) added
+  per-type compiled FFI C-call stubs (tmj_buildffistub); W31 (0.7.3)
+  added inline compiled FFI scalar member/element access in TmjCell
+  and tmj_x64.dasc; W30 (0.7.2) optimized the general FFI path in
+  src/ffi/ (metatable cache, member lookup cache, TmfCallPlan); W29
+  (0.7.1) added six FFI benchmarks and perf profiles.
 
   Steps 8 and 9 of P05 stay deferred.
 
 
 NEXT
 
-  1. P09 step 19 (version 0.8.0, plans/P09-ffi-speed.md): repeat P06
-     measurements, update arch/ffi.md, arch/jit.md and the benchmark
-     table, and close PH08. R12 finding 7 lists optional cleanups.
+  Nothing planned. All 8 roadmap phases are complete at 0.8.0 on dev.
+  Await Fred's direction (e.g. trying 0.8.0, stage moves, or opening
+  a new phase such as Lua call/method speed from R6 finding 3).
 
 
 BENCHMARKS
 
-  Version 0.7.4, median of five runs on one machine, in seconds.
-  Measured 2026-12-17 with make bench (geometric mean 3.09x vs lua
-  5.5 across 17 benchmarks).
+  Version 0.8.0, median of five runs on one machine, in seconds.
+  Measured 2026-12-18 with make bench (geometric mean 3.05x vs lua
+  5.5 across 17 benchmarks; stock lua 5.5 uses build/lua55/{ffi,bit}
+  which also includes step 16's general FFI optimizations).
 
               tam-moon  lua5.5  vs lua
-  calls          0.057   0.141   2.46x
-  float-loop     0.035   0.324   9.34x
-  sieve          0.049   0.144   2.96x
-  fields         0.090   0.444   4.93x
-  methods        0.290   0.705   2.43x
-  closures       0.413   0.471   1.14x
-  strings        1.571   1.526   0.97x
-  patterns       0.128   0.128   1.00x
-  sort           0.080   0.094   1.18x
-  byte-scan      0.089   0.332   3.72x
-  bits           0.070   0.249   3.57x
-  ffi-int        0.036   0.150   4.16x
-  ffi-str        0.039   0.141   3.60x
-  ffi-member     0.010   0.275  28.05x
-  ffi-array      0.011   0.272  24.28x
-  ffi-new        0.061   0.070   1.15x
-  ffi-string     0.071   0.090   1.26x
+  calls          0.058   0.141   2.43x
+  float-loop     0.035   0.324   9.23x
+  sieve          0.049   0.147   3.03x
+  fields         0.096   0.444   4.65x
+  methods        0.290   0.707   2.44x
+  closures       0.417   0.470   1.13x
+  strings        1.628   1.567   0.96x
+  patterns       0.129   0.127   0.99x
+  sort           0.082   0.094   1.15x
+  byte-scan      0.089   0.333   3.74x
+  bits           0.069   0.253   3.69x
+  ffi-int        0.040   0.150   3.75x
+  ffi-str        0.041   0.139   3.44x
+  ffi-member     0.010   0.272  27.80x
+  ffi-array      0.011   0.271  24.19x
+  ffi-new        0.062   0.075   1.21x
+  ffi-string     0.074   0.090   1.22x
 
 
 WAITING FOR FRED
 
-  Nothing.
+  0.8.0 on dev is ready for Fred to try, and for his decision on any
+  next phase or stage move.
 
 
 WATCH OUT

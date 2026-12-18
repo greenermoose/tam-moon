@@ -27,8 +27,11 @@ state closes. Nothing frees a type, so a `CType *` stays valid; a
 `const` version is a copy, and a tag completed later fills in the
 object earlier pointers already refer to. Struct and union types
 lazily cache member lookups by anchored interned string address
-(`TmfFieldCache`), and function types lazily cache their fixed
-argument register/stack placement (`TmfCallPlan`).
+(`TmfFieldCache`, shared with the JIT via `tmf_fcache_slot` and
+`tmf_fcache_find` in `src/ffi/ctype.h`), and function types lazily
+cache their fixed argument register/stack placement (`TmfCallPlan`)
+and, when running under `tam-moon`, an optional JIT call stub pointer
+(`cstub`/`cstub_state`, unused by the standalone `ffi.so` module).
 
 Names live in registry tables: `tmf.types` for typedefs, `tmf.tags`
 for `struct S` and the like, `tmf.consts` for `static const int`
@@ -76,9 +79,12 @@ value, `long double`, more than 64 stack words) raises its error from
 `tmf_noplan`. Each argument is converted with `tmf_store`
 into only the active 8-byte slots of `TmfCall` by the ABI rules in
 `x64.h`: integers and pointers in registers or stack words, `float`
-and `double` in fp registers. No code is
-generated for a call; `tmf_call` in `x64.c` makes any call from a
-filled `TmfCall`. All conversions happen before the call, and
+and `double` in fp registers. No code is generated inside `src/ffi/`; `tmf_call` in `x64.c` makes any
+call from a filled `TmfCall`, keeping `build/lua55/ffi.so` independent
+of `src/jit/`. Under `tam-moon`, the JIT adds inline scalar cdata
+member/element access and per-type compiled call stubs for eligible
+`ffi.C` calls (`tmf_ccall`/`tmf_ptrcompat`; see `arch/jit.md`). All
+conversions happen before the call, and
 `errno` is saved around it (`errno = st->err`, call,
 `st->err = errno`, with nothing in between), which is what
 `ffi.errno` reads. Strings stay on the Lua stack for the whole
@@ -146,8 +152,8 @@ finalizer is reported as a Lua warning, as for other objects.
 ## Testing
 
 `tests/ffi/` holds one test file per piece. `tests/ffi/run.sh`
-runs each in all three JIT modes and, for files not marked
-`-- tam-moon only`, under `luajit`; the outputs must match.
+runs each in all three JIT modes and compares every file against stock
+Lua 5.5 with `build/lua55/{ffi,bit}.so`; the outputs must match.
 `layout.lua` is where layout cases from real declarations go.
 
 `tools/collect-cdefs` gathers the literal `ffi.cdef` texts from
