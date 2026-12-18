@@ -1,0 +1,69 @@
+W31 FFI MEMBERS AND ELEMENTS IN COMPILED CODE (P09 STEP 17)
+
+Date: 2026-12-17
+AI harness: Antigravity 1.6.0
+AI model: gemini-4-neon
+Commits: the one with this file
+
+GUIDANCE
+
+  Fred: "/plan Do the next work slice of tam-moon" (P09 step 17,
+  version 0.7.3; implementation plan approved).
+
+DONE
+
+  - Verified clean baseline make test on 0.7.2 (f71a3fd): all 13 stages
+    passed, 0 failed.
+  - Added tests/programs/ffi-fast.lua first, exercising every required
+    guard-failure case hot before failure across stock Lua 5.5 and all
+    three tam-moon JIT modes: all scalar types (int8_t..uint64_t, float,
+    double, bool, enum), different struct type, pointer-to-struct,
+    const member and const containers, nested struct, unaligned packed
+    members, NULL pointer (nil), float index, values that do not
+    convert, ffi.gc second metatable, negative pointer index, dynamic
+    string keys, OP_GETI/OP_SETI, and debug.sethook mid-loop.
+  - Phase A (C helper shortcuts):
+    - Moved CData and TmfFieldCache declarations into src/ffi/ctype.h
+      and exposed tmf_statekey() in src/ffi/ctype.c so src/jit/ can
+      inspect cdata without Lua C API calls while build/lua55/ffi.so
+      stays independent of src/jit/.
+    - Added cached TmfState *ffi in TmjState and scalar cdata shortcuts
+      in src/jit/tmj_helpers.c for OP_GETFIELD, OP_SETFIELD,
+      OP_GETTABLE, OP_SETTABLE, OP_GETI, and OP_SETI (with memcpy for
+      unaligned safety and L->hookmask == 0 guard).
+    - Measured Phase A: ffi-member dropped from 0.245s to 0.051s
+      (-79.3%) and ffi-array from 0.240s to 0.044s (-81.6%).
+    - Profiled Phase A with perf: 93.7% of ffi-member and 81.0% of
+      ffi-array were spent inside the C helpers and their callees,
+      satisfying the Step 17 gate for inline code generation.
+  - Phase B (inline loads/stores in src/jit/tmj_x64.dasc):
+    - Extended TmjCell in src/jit/tmj.h with cdata layout fields (cmt,
+      ctype, coff, ckind, cflags) and gave OP_GETTABLE/SETTABLE/GETI/
+      SETI one TmjCell each in src/jit/tmj_x64.h (leaving
+      tmj_loop_x64.dasc untouched).
+    - Emitted guarded inline x86-64 scalar loads/stores in .cold in
+      src/jit/tmj_x64.dasc for all six opcodes (leaving the hot Lua
+      table path untouched), falling back to the C helpers on any guard
+      failure. Fixed an in-place register aliasing bug (t == dst in
+      cdata_getfield/cdata_getelem) caught immediately by ffi-fast.lua.
+    - Measured Phase B (5-run medians, 0.7.2 -> 0.7.3):
+      - ffi-member: 0.245s -> 0.010s (-95.9%, 28.49x vs stock Lua 5.5)
+      - ffi-array:  0.240s -> 0.011s (-95.4%, 24.26x vs stock Lua 5.5)
+      - 17-benchmark geometric mean: 1.86x -> 2.71x vs stock Lua 5.5
+      - Repeated bits (0.072s on full run) 5 times: median 0.0665s vs
+        0.066s in 0.7.2 (no regression over 5% on any benchmark).
+  - Passed make test (all 13 stages, 550 compat checks, 513 JIT-mode
+    comparisons, 0 failed), make sanitize (all 11 stages with
+    assertions, ltests.h, ASan, UBSan, LeakSanitizer, 0 failed), and
+    idol-check.
+  - Bumped VERSION to 0.7.3 and updated ROADMAP.md,
+    plans/P09-ffi-speed.md, arch/jit.md, and work/WHATNOW.
+
+FAILED
+
+  - Nothing.
+
+HANDOFF
+
+  - P09 step 17 (0.7.3) is done and stopped for Claude review. Next
+    after review is P09 step 18 (0.7.4): C calls in compiled code.

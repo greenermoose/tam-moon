@@ -143,6 +143,10 @@ static void tmf_initbuiltins(lua_State *L, TmfState *st) {
 
 static const char tmf_state_key = 0;
 
+const void *tmf_statekey(void) {
+    return &tmf_state_key;
+}
+
 TmfState *tmf_state(lua_State *L) {
     TmfState *st;
     lua_rawgetp(L, LUA_REGISTRYINDEX, &tmf_state_key);

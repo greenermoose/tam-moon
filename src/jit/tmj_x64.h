@@ -23,6 +23,25 @@
 #define T_FLT LUA_VNUMFLT
 #define T_TAB ctb(LUA_VTABLE)
 #define T_SHR ctb(LUA_VSHRSTR)
+#define T_UDATA ctb(LUA_VUSERDATA)
+
+#define CDATA_OFS ((int)udatamemoffset(2))
+
+enum {
+    TMJ_CD_NONE = 0,
+    TMJ_CD_I8,
+    TMJ_CD_U8,
+    TMJ_CD_I16,
+    TMJ_CD_U16,
+    TMJ_CD_I32,
+    TMJ_CD_U32,
+    TMJ_CD_I64,
+    TMJ_CD_F32,
+    TMJ_CD_F64,
+    TMJ_CD_BOOL
+};
+
+#define TMJ_CD_PTR 1u
 
 #define OFS_HOOKMASK ((int)offsetof(lua_State, hookmask))
 #define OFS_TRAP ((int)offsetof(CallInfo, u.l.trap))
@@ -50,6 +69,7 @@ static inline int tmj_fits32(lua_Integer v) {
 static inline int tmj_cells(OpCode op) {
     switch (op) {
     case OP_GETTABUP: case OP_GETFIELD: case OP_SETTABUP: case OP_SETFIELD:
+    case OP_GETTABLE: case OP_SETTABLE: case OP_GETI: case OP_SETI:
         return 1;
     case OP_SELF:
         return 2;

@@ -25,6 +25,8 @@ typedef struct TmjArena {
     int live;   /* functions whose code is in here */
 } TmjArena;
 
+struct TmfState;
+
 typedef struct TmjState {
     int mode;
     TmjArena *arenas;
@@ -43,6 +45,8 @@ typedef struct TmjState {
     /* Library functions that tmj_h_call does itself, or NULL. */
     lua_CFunction byte;
     lua_CFunction floor;
+    /* FFI state cached after ffi is loaded, or NULL. */
+    struct TmfState *ffi;
 } TmjState;
 
 /* Reserve size bytes of writable code memory. Returns NULL when out of
@@ -78,13 +82,13 @@ int tmj_compile(lua_State *L, TmjState *J, Proto *p);
 typedef const void *TmjTarget;   /* code address to continue at */
 
 void tmj_h_gettabup(lua_State *L, const Instruction *pc, TmjCell *cell);
-void tmj_h_gettable(lua_State *L, const Instruction *pc);
-void tmj_h_geti(lua_State *L, const Instruction *pc);
+void tmj_h_gettable(lua_State *L, const Instruction *pc, TmjCell *cell);
+void tmj_h_geti(lua_State *L, const Instruction *pc, TmjCell *cell);
 void tmj_h_getfield(lua_State *L, const Instruction *pc, TmjCell *cell);
 void tmj_h_self(lua_State *L, const Instruction *pc, TmjCell *cell);
 void tmj_h_settabup(lua_State *L, const Instruction *pc, TmjCell *cell);
-void tmj_h_settable(lua_State *L, const Instruction *pc);
-void tmj_h_seti(lua_State *L, const Instruction *pc);
+void tmj_h_settable(lua_State *L, const Instruction *pc, TmjCell *cell);
+void tmj_h_seti(lua_State *L, const Instruction *pc, TmjCell *cell);
 void tmj_h_setfield(lua_State *L, const Instruction *pc, TmjCell *cell);
 void tmj_h_setupval(lua_State *L, const Instruction *pc);
 void tmj_h_barrierback(lua_State *L, GCObject *t);

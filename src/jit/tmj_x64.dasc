@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "ffi/ctype.h"
 #include "jit/tmj_x64.h"
 
 #define DASM_FDEF static
@@ -1093,6 +1094,209 @@ static void cold_helper(Ctx *C, int pc, void (*fn)(void)) {
     |.code
 }
 
+/*
+ * Inline cdata scalar fast path in .cold. Guards userdata tag, hookmask,
+ * cached metatable, CType pointer, and non-NULL dereference. Leaves the
+ * target byte address in rsi and ckind in edx, or jumps to label 9.
+ */
+static void cdata_check(Ctx *C, int objreg, int cell, int isindex,
+                        int idxreg, int idxconst) {
+    |  cmp byte [BASE + TAG(objreg)], T_UDATA
+    |  jne >9
+    |  cmp dword [L + OFS_HOOKMASK], 0
+    |  jne >9
+    |  mov rax, [BASE + SLOT(objreg)]
+    |  mov rdx, [CELLS + CELL(cell) + offsetof(TmjCell, cmt)]
+    |  test rdx, rdx
+    |  jz >9
+    |  cmp [rax + offsetof(Udata, metatable)], rdx
+    |  jne >9
+    |  cmp word [rax + offsetof(Udata, nuvalue)], 2
+    |  jne >9
+    |  mov rdx, [CELLS + CELL(cell) + offsetof(TmjCell, ctype)]
+    |  cmp [rax + CDATA_OFS + offsetof(CData, type)], rdx
+    |  jne >9
+    |  mov rsi, [rax + CDATA_OFS + offsetof(CData, addr)]
+    |  test byte [CELLS + CELL(cell) + offsetof(TmjCell, cflags)], TMJ_CD_PTR
+    |  jz >7
+    |  mov rsi, [rsi]
+    |  test rsi, rsi
+    |  jz >9
+    |7:
+    if (!isindex) {
+        |  mov ecx, [CELLS + CELL(cell) + offsetof(TmjCell, coff)]
+        |  add rsi, rcx
+    } else if (idxreg >= 0) {
+        |  cmp byte [BASE + TAG(idxreg)], T_INT
+        |  jne >9
+        |  mov rcx, [BASE + SLOT(idxreg)]
+        |  mov eax, [CELLS + CELL(cell) + offsetof(TmjCell, coff)]
+        |  imul rcx, rax
+        |  add rsi, rcx
+    } else {
+        |  mov eax, [CELLS + CELL(cell) + offsetof(TmjCell, coff)]
+        if (idxconst != 0) {
+            |  imul rax, rax, idxconst
+            |  add rsi, rax
+        }
+    }
+    |  movzx edx, byte [CELLS + CELL(cell) + offsetof(TmjCell, ckind)]
+}
+
+static void cold_cdata_get(Ctx *C, int pc, int dst, int objreg, int cell,
+                           int isindex, int idxreg, int idxconst,
+                           void (*fn)(void)) {
+    |.cold
+    |1:
+    cdata_check(C, objreg, cell, isindex, idxreg, idxconst);
+    |  cmp edx, TMJ_CD_I32
+    |  jne >2
+    |  movsxd rax, dword [rsi]
+    |  mov [BASE + SLOT(dst)], rax
+    |  mov byte [BASE + TAG(dst)], T_INT
+    |  jmp =>pc + 1
+    |2:
+    |  cmp edx, TMJ_CD_I64
+    |  jne >2
+    |  mov rax, qword [rsi]
+    |  mov [BASE + SLOT(dst)], rax
+    |  mov byte [BASE + TAG(dst)], T_INT
+    |  jmp =>pc + 1
+    |2:
+    |  cmp edx, TMJ_CD_U32
+    |  jne >2
+    |  mov eax, dword [rsi]
+    |  mov [BASE + SLOT(dst)], rax
+    |  mov byte [BASE + TAG(dst)], T_INT
+    |  jmp =>pc + 1
+    |2:
+    |  cmp edx, TMJ_CD_F64
+    |  jne >2
+    |  mov rax, qword [rsi]
+    |  mov [BASE + SLOT(dst)], rax
+    |  mov byte [BASE + TAG(dst)], T_FLT
+    |  jmp =>pc + 1
+    |2:
+    |  cmp edx, TMJ_CD_U8
+    |  jne >2
+    |  movzx eax, byte [rsi]
+    |  mov [BASE + SLOT(dst)], rax
+    |  mov byte [BASE + TAG(dst)], T_INT
+    |  jmp =>pc + 1
+    |2:
+    |  cmp edx, TMJ_CD_F32
+    |  jne >2
+    |  xorps xmm0, xmm0
+    |  cvtss2sd xmm0, dword [rsi]
+    |  movsd qword [BASE + SLOT(dst)], xmm0
+    |  mov byte [BASE + TAG(dst)], T_FLT
+    |  jmp =>pc + 1
+    |2:
+    |  cmp edx, TMJ_CD_BOOL
+    |  jne >2
+    |  cmp byte [rsi], 0
+    |  mov eax, LUA_VFALSE
+    |  mov ecx, LUA_VTRUE
+    |  cmovne eax, ecx
+    |  mov byte [BASE + TAG(dst)], al
+    |  jmp =>pc + 1
+    |2:
+    |  cmp edx, TMJ_CD_I8
+    |  jne >2
+    |  movsx rax, byte [rsi]
+    |  mov [BASE + SLOT(dst)], rax
+    |  mov byte [BASE + TAG(dst)], T_INT
+    |  jmp =>pc + 1
+    |2:
+    |  cmp edx, TMJ_CD_I16
+    |  jne >2
+    |  movsx rax, word [rsi]
+    |  mov [BASE + SLOT(dst)], rax
+    |  mov byte [BASE + TAG(dst)], T_INT
+    |  jmp =>pc + 1
+    |2:
+    |  cmp edx, TMJ_CD_U16
+    |  jne >9
+    |  movzx eax, word [rsi]
+    |  mov [BASE + SLOT(dst)], rax
+    |  mov byte [BASE + TAG(dst)], T_INT
+    |  jmp =>pc + 1
+    |9:
+    helper_cell(C, pc, cell, fn);
+    |  jmp =>pc + 1
+    |.code
+}
+
+static void cold_cdata_set(Ctx *C, int pc, Instruction i, int objreg, int cell,
+                           int isindex, int idxreg, int idxconst,
+                           void (*fn)(void)) {
+    |.cold
+    |1:
+    cdata_check(C, objreg, cell, isindex, idxreg, idxconst);
+    loadrkc(C, i);
+    |  cmp r9b, T_INT
+    |  jne >3
+    |  cmp edx, TMJ_CD_I32
+    |  je >2
+    |  cmp edx, TMJ_CD_U32
+    |  jne >4
+    |2:
+    |  mov dword [rsi], r8d
+    |  jmp =>pc + 1
+    |4:
+    |  cmp edx, TMJ_CD_I64
+    |  jne >4
+    |  mov qword [rsi], r8
+    |  jmp =>pc + 1
+    |4:
+    |  cmp edx, TMJ_CD_U8
+    |  je >2
+    |  cmp edx, TMJ_CD_I8
+    |  jne >4
+    |2:
+    |  mov byte [rsi], r8b
+    |  jmp =>pc + 1
+    |4:
+    |  cmp edx, TMJ_CD_U16
+    |  je >2
+    |  cmp edx, TMJ_CD_I16
+    |  jne >9
+    |2:
+    |  mov word [rsi], r8w
+    |  jmp =>pc + 1
+    |3:
+    |  cmp r9b, T_FLT
+    |  jne >3
+    |  cmp edx, TMJ_CD_F64
+    |  jne >4
+    |  mov qword [rsi], r8
+    |  jmp =>pc + 1
+    |4:
+    |  cmp edx, TMJ_CD_F32
+    |  jne >9
+    |  xorps xmm0, xmm0
+    |  movq xmm0, r8
+    |  cvtsd2ss xmm0, xmm0
+    |  movss dword [rsi], xmm0
+    |  jmp =>pc + 1
+    |3:
+    |  cmp edx, TMJ_CD_BOOL
+    |  jne >9
+    |  cmp r9b, LUA_VTRUE
+    |  jne >4
+    |  mov byte [rsi], 1
+    |  jmp =>pc + 1
+    |4:
+    |  cmp r9b, LUA_VFALSE
+    |  jne >9
+    |  mov byte [rsi], 0
+    |  jmp =>pc + 1
+    |9:
+    helper_cell(C, pc, cell, fn);
+    |  jmp =>pc + 1
+    |.code
+}
+
 #define FN(f) ((void (*)(void))(f))
 
 /*
@@ -1230,7 +1434,8 @@ static void instruction(Ctx *C, int pc) {
         cell = C->ncells++;
         loadtable(C, GETARG_B(i));
         getfield(C, a, k + GETARG_C(i), cell);
-        cold_cell(C, pc, cell, FN(tmj_h_getfield));
+        cold_cdata_get(C, pc, a, GETARG_B(i), cell, 0, -1, 0,
+                       FN(tmj_h_getfield));
         break;
     case OP_SELF:
         cell = C->ncells;
@@ -1238,19 +1443,23 @@ static void instruction(Ctx *C, int pc) {
         self(C, pc, k + GETARG_C(i), cell);
         break;
     case OP_GETTABLE:
+        cell = C->ncells++;
         loadtable(C, GETARG_B(i));
         |  cmp byte [BASE + TAG(GETARG_C(i))], T_INT
         |  jne >1
         |  mov rcx, [BASE + SLOT(GETARG_C(i))]
         |  sub rcx, 1
         arrayget(C, a);
-        cold_helper(C, pc, FN(tmj_h_gettable));
+        cold_cdata_get(C, pc, a, GETARG_B(i), cell, 1, GETARG_C(i), 0,
+                       FN(tmj_h_gettable));
         break;
     case OP_GETI:
+        cell = C->ncells++;
         loadtable(C, GETARG_B(i));
         |  mov rcx, GETARG_C(i) - 1
         arrayget(C, a);
-        cold_helper(C, pc, FN(tmj_h_geti));
+        cold_cdata_get(C, pc, a, GETARG_B(i), cell, 1, -1, GETARG_C(i),
+                       FN(tmj_h_geti));
         break;
     case OP_SETTABUP:
         cell = C->ncells++;
@@ -1262,22 +1471,25 @@ static void instruction(Ctx *C, int pc) {
         cell = C->ncells++;
         loadtable(C, a);
         setfield(C, i, k + GETARG_B(i), cell);
-        cold_cell(C, pc, cell, FN(tmj_h_setfield));
+        cold_cdata_set(C, pc, i, a, cell, 0, -1, 0, FN(tmj_h_setfield));
         break;
     case OP_SETTABLE:
+        cell = C->ncells++;
         loadtable(C, a);
         |  cmp byte [BASE + TAG(GETARG_B(i))], T_INT
         |  jne >1
         |  mov rcx, [BASE + SLOT(GETARG_B(i))]
         |  sub rcx, 1
         arrayset(C, i);
-        cold_helper(C, pc, FN(tmj_h_settable));
+        cold_cdata_set(C, pc, i, a, cell, 1, GETARG_B(i), 0,
+                       FN(tmj_h_settable));
         break;
     case OP_SETI:
+        cell = C->ncells++;
         loadtable(C, a);
         |  mov rcx, GETARG_B(i) - 1
         arrayset(C, i);
-        cold_helper(C, pc, FN(tmj_h_seti));
+        cold_cdata_set(C, pc, i, a, cell, 1, -1, GETARG_B(i), FN(tmj_h_seti));
         break;
     case OP_NEWTABLE:
         HELPER_RELOAD(C, pc, tmj_h_newtable);
@@ -1504,7 +1716,10 @@ int tmj_compile(lua_State *L_, TmjState *J, Proto *p) {
         free(out);
         return -1;
     }
-    memset(out->cells, 0xff, (size_t)ncells * sizeof *out->cells);
+    memset(out->cells, 0, (size_t)ncells * sizeof *out->cells);
+    for (pc = 0; pc < ncells; pc++) {
+        out->cells[pc].lsize = 0xff;
+    }
     for (pc = 0; pc < nloops; pc++) {
         TmjLoop *loop = &tmj_loops(out)[pc];
         memset(loop, 0, sizeof *loop);

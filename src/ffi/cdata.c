@@ -22,26 +22,6 @@
 #include "lauxlib.h"
 #include "lua.h"
 
-typedef struct CData {
-    const CType *type;
-    void *addr;
-    size_t size;           /* bytes of value storage at addr */
-    int istail;            /* a trailing [0] or [1] member; see tmf_istail */
-} CData;
-
-#define TMF_FCACHE_SIZE 16
-#define TMF_FCACHE_MAXLEN 40 /* Lua 5.5 LUAI_MAXSHORTLEN */
-
-typedef struct TmfFieldCacheEntry {
-    const char *key;       /* anchored interned Lua short string */
-    const CType *type;
-    size_t offset;
-} TmfFieldCacheEntry;
-
-typedef struct TmfFieldCache {
-    TmfFieldCacheEntry entries[TMF_FCACHE_SIZE];
-} TmfFieldCache;
-
 /* Storage sizes stay below 2^31 bytes, as the plan requires. */
 #define TMF_MAXSIZE ((size_t)2147483647u)
 

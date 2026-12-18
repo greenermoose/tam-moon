@@ -28,7 +28,19 @@
 enum { CT_VOID, CT_BOOL, CT_INT, CT_FLOAT, CT_ENUM, CT_PTR, CT_ARRAY,
        CT_STRUCT, CT_UNION, CT_FUNC };
 
-struct TmfFieldCache;
+#define TMF_FCACHE_SIZE 16
+#define TMF_FCACHE_MAXLEN 40 /* Lua 5.5 LUAI_MAXSHORTLEN */
+
+typedef struct TmfFieldCacheEntry {
+    const char *key;       /* anchored interned Lua short string */
+    const struct CType *type;
+    size_t offset;
+} TmfFieldCacheEntry;
+
+typedef struct TmfFieldCache {
+    TmfFieldCacheEntry entries[TMF_FCACHE_SIZE];
+} TmfFieldCache;
+
 struct TmfCallPlan;
 
 typedef struct CField {
@@ -74,8 +86,16 @@ typedef struct TmfState {
 #define TMF_ERRORONTOP 1   /* on top of the running thread's stack */
 #define TMF_STACKERROR 2   /* there was no room for an error object */
 
-/* The per-state data, created on first use. */
+typedef struct CData {
+    const CType *type;
+    void *addr;
+    size_t size;           /* bytes of value storage at addr */
+    int istail;            /* a trailing [0] or [1] member; see tmf_istail */
+} CData;
+
+/* The per-state data, created on first use, and its registry key. */
 TmfState *tmf_state(lua_State *L);
+const void *tmf_statekey(void);
 
 /* Arena allocation: zeroed, never freed individually. */
 void *tmf_arena(TmfState *st, size_t size, size_t align);

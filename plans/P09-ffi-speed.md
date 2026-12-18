@@ -1,6 +1,6 @@
 # P09: FFI speed (PH08)
 
-- **Status:** in progress (PH08, versions `0.7.1`–`0.8.0`; steps 15–16 done).
+- **Status:** in progress (PH08, versions `0.7.1`–`0.8.0`; steps 15–17 done).
 - **Goal:** make C calls and cdata access faster on real Lua 5.5 scripts.
 
 Read `plans/P07-working-rules.md`, `arch/ffi.md`, `arch/jit.md` and "How to
@@ -45,7 +45,7 @@ This helps code that is not hot too, which is most of what scripts do.
 
 ## Step 17: members and elements in compiled code (version 0.7.3)
 
-Status: not started.
+Status: done (2026-12-17, W31; awaiting Claude review).
 
 Add shortcuts to the helpers for `OP_GETFIELD`, `OP_SETFIELD`,
 `OP_GETTABLE`, `OP_SETTABLE`, `OP_GETI` and `OP_SETI` when the object is a

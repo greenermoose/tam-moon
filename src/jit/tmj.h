@@ -32,12 +32,18 @@ enum {
 
 enum { TMJ_MODE_OFF, TMJ_MODE_ON, TMJ_MODE_ALWAYS };
 
-/* Remembers where a constant key was last found in a table's hash part. */
+/* Remembers where a constant key was last found in a table's hash part,
+ * or the cdata layout last seen at a field or index instruction. */
 typedef struct TmjCell {
-    uint32_t node;   /* byte offset into the node array */
-    uint8_t lsize;   /* lsizenode of the table it was found in */
+    uint32_t node;       /* byte offset into the node array */
+    uint8_t lsize;       /* lsizenode of the table it was found in */
+    uint8_t ckind;       /* TmjCdataKind: 0 if no cdata cached */
+    uint8_t cflags;      /* bit 0: dereference cd->addr */
     uint8_t tries;
-    uint16_t unused;
+    uint32_t coff;       /* member byte offset, or element size */
+    uint32_t unused;
+    const void *cmt;     /* expected Udata.metatable, or NULL */
+    const void *ctype;   /* expected CData.type, or NULL */
 } TmjCell;
 
 /* Per loop: code made for that loop alone, entered where it jumps back. */

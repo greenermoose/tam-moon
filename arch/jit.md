@@ -26,7 +26,16 @@ A compiled call jumps into the callee. The return address is kept in
 can discard frames as they always have.
 
 Field access remembers where a key was found last time (`TmjCell`) and
-checks that place first.
+checks that place first. For FFI cdata objects (struct/union members and
+array/pointer elements of scalar types: integers up to 64 bits, `float`,
+`double` and `bool`), `OP_GETFIELD`, `OP_SETFIELD`, `OP_GETTABLE`,
+`OP_SETTABLE`, `OP_GETI` and `OP_SETI` also cache the metatable, `CType`
+pointer, byte offset or element size, and scalar kind in `TmjCell`. When
+the table check misses, compiled code guards the userdata tag, hook mask,
+metatable, `CType`, non-NULL dereference and value/index tags and emits
+the scalar load or store inline; any guard failure falls back to the C
+helper in `tmj_helpers.c` (which also handles cdata scalar shortcuts
+directly before calling `luaV_finishget`/`luaV_finishset`).
 
 A call to a compiled Lua function is inline: it fills in the next
 `CallInfo` and jumps. Other calls go through `tmj_h_call`, which does

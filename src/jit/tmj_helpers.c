@@ -9,7 +9,10 @@
 
 #if TMJ_ENABLED
 
+#include <string.h>
+
 #include "ffi/bit.h"
+#include "ffi/ctype.h"
 #include "jit/tmj_int.h"
 #include "jit/tmj_x64.h"
 
@@ -51,6 +54,404 @@ static void note(TmjCell *cell, const Table *h, const TValue *v) {
 }
 
 /*
+ * FFI cdata scalar shortcuts. Each returns 1 on success and 0 to fall back
+ * to the metamethod without changing any Lua slot or C memory.
+ */
+static TmfState *find_ffi_state(lua_State *L, TmjState *J) {
+    TValue key;
+    TValue val;
+    lu_byte tag;
+
+    if (l_likely(J->ffi != NULL)) {
+        return J->ffi;
+    }
+    setpvalue(&key, (void *)(uintptr_t)tmf_statekey());
+    tag = luaH_get(hvalue(&G(L)->l_registry), &key, &val);
+    if (!tagisempty(tag) && ttisfulluserdata(&val)) {
+        TmfState *st = (TmfState *)getudatamem(uvalue(&val));
+        if (st->mt_cdata != NULL) {
+            J->ffi = st;
+            return st;
+        }
+    }
+    return NULL;
+}
+
+static const CData *as_cdata(lua_State *L, const TValue *t) {
+    Udata *u;
+    const void *mt;
+    TmfState *st;
+
+    if (l_unlikely(L->hookmask != 0) || !ttisfulluserdata(t)) {
+        return NULL;
+    }
+    u = uvalue(t);
+    mt = u->metatable;
+    if (mt == NULL) {
+        return NULL;
+    }
+    st = find_ffi_state(L, G(L)->jit);
+    if (st == NULL || (mt != st->mt_cdata && mt != st->mt_cdata_gc)) {
+        return NULL;
+    }
+    return (const CData *)getudatamem(u);
+}
+
+static int cdata_read_scalar(const CType *bt, const void *addr, TValue *dst) {
+    switch (bt->kind) {
+    case CT_INT:
+    case CT_ENUM:
+        switch (bt->size) {
+        case 1: {
+            uint8_t v;
+            memcpy(&v, addr, sizeof v);
+            setivalue(dst, bt->isunsigned ? (lua_Integer)v
+                                          : (lua_Integer)(int8_t)v);
+            return 1;
+        }
+        case 2: {
+            uint16_t v;
+            memcpy(&v, addr, sizeof v);
+            setivalue(dst, bt->isunsigned ? (lua_Integer)v
+                                          : (lua_Integer)(int16_t)v);
+            return 1;
+        }
+        case 4: {
+            uint32_t v;
+            memcpy(&v, addr, sizeof v);
+            setivalue(dst, bt->isunsigned ? (lua_Integer)v
+                                          : (lua_Integer)(int32_t)v);
+            return 1;
+        }
+        case 8: {
+            uint64_t v;
+            memcpy(&v, addr, sizeof v);
+            setivalue(dst, (lua_Integer)v);
+            return 1;
+        }
+        default:
+            return 0;
+        }
+    case CT_FLOAT:
+        if (bt->size == 4) {
+            float f;
+            memcpy(&f, addr, sizeof f);
+            setfltvalue(dst, (lua_Number)f);
+            return 1;
+        }
+        if (bt->size == 8) {
+            double d;
+            memcpy(&d, addr, sizeof d);
+            setfltvalue(dst, (lua_Number)d);
+            return 1;
+        }
+        return 0;
+    case CT_BOOL:
+        if (bt->size == 1) {
+            unsigned char b;
+            memcpy(&b, addr, sizeof b);
+            if (b != 0) {
+                setbtvalue(dst);
+            } else {
+                setbfvalue(dst);
+            }
+            return 1;
+        }
+        return 0;
+    default:
+        return 0;
+    }
+}
+
+static int cdata_write_scalar(const CType *bt, void *addr, const TValue *val) {
+    switch (bt->kind) {
+    case CT_INT:
+    case CT_ENUM: {
+        uint64_t u;
+        if (ttisinteger(val)) {
+            u = (uint64_t)ivalue(val);
+        } else if (ttisboolean(val)) {
+            u = !l_isfalse(val) ? 1u : 0u;
+        } else if (ttisfloat(val)) {
+            double x = fltvalue(val);
+            if (!(x >= -9223372036854775808.0 && x < 9223372036854775808.0)) {
+                return 0;
+            }
+            u = (uint64_t)(int64_t)x;
+        } else {
+            return 0;
+        }
+        switch (bt->size) {
+        case 1: {
+            uint8_t v = (uint8_t)u;
+            memcpy(addr, &v, sizeof v);
+            return 1;
+        }
+        case 2: {
+            uint16_t v = (uint16_t)u;
+            memcpy(addr, &v, sizeof v);
+            return 1;
+        }
+        case 4: {
+            uint32_t v = (uint32_t)u;
+            memcpy(addr, &v, sizeof v);
+            return 1;
+        }
+        case 8:
+            memcpy(addr, &u, sizeof u);
+            return 1;
+        default:
+            return 0;
+        }
+    }
+    case CT_FLOAT: {
+        double d;
+        if (ttisfloat(val)) {
+            d = fltvalue(val);
+        } else if (ttisinteger(val)) {
+            d = (double)ivalue(val);
+        } else {
+            return 0;
+        }
+        if (bt->size == 4) {
+            float f = (float)d;
+            memcpy(addr, &f, sizeof f);
+            return 1;
+        }
+        if (bt->size == 8) {
+            memcpy(addr, &d, sizeof d);
+            return 1;
+        }
+        return 0;
+    }
+    case CT_BOOL:
+        if (bt->size == 1) {
+            unsigned char b;
+            if (ttisboolean(val)) {
+                b = !l_isfalse(val) ? 1u : 0u;
+            } else if (ttisinteger(val)) {
+                b = ivalue(val) != 0 ? 1u : 0u;
+            } else if (ttisfloat(val)) {
+                b = fltvalue(val) != 0.0 ? 1u : 0u;
+            } else {
+                return 0;
+            }
+            memcpy(addr, &b, sizeof b);
+            return 1;
+        }
+        return 0;
+    default:
+        return 0;
+    }
+}
+
+static uint8_t cdata_kind(const CType *bt) {
+    switch (bt->kind) {
+    case CT_INT:
+    case CT_ENUM:
+        switch (bt->size) {
+        case 1: return bt->isunsigned ? TMJ_CD_U8 : TMJ_CD_I8;
+        case 2: return bt->isunsigned ? TMJ_CD_U16 : TMJ_CD_I16;
+        case 4: return bt->isunsigned ? TMJ_CD_U32 : TMJ_CD_I32;
+        case 8: return TMJ_CD_I64;
+        default: return TMJ_CD_NONE;
+        }
+    case CT_FLOAT:
+        return bt->size == 4 ? TMJ_CD_F32
+                             : (bt->size == 8 ? TMJ_CD_F64 : TMJ_CD_NONE);
+    case CT_BOOL:
+        return bt->size == 1 ? TMJ_CD_BOOL : TMJ_CD_NONE;
+    default:
+        return TMJ_CD_NONE;
+    }
+}
+
+static void note_cdata(TmjCell *cell, const Udata *u, const CData *cd,
+                       const CType *bt, size_t off, int isptr) {
+    uint8_t kind;
+
+    if (cell == NULL || u->nuvalue != 2 || off > UINT32_MAX) {
+        return;
+    }
+    kind = cdata_kind(bt);
+    if (kind == TMJ_CD_NONE) {
+        return;
+    }
+    cell->cmt = u->metatable;
+    cell->ctype = cd->type;
+    cell->coff = (uint32_t)off;
+    cell->ckind = kind;
+    cell->cflags = isptr ? TMJ_CD_PTR : 0u;
+}
+
+static int cdata_resolve_member(const CData *cd, const TString *ts, int write,
+                                const CType **out_bt, void **out_addr,
+                                size_t *out_off, int *out_isptr) {
+    const CType *t = cd->type;
+    const CType *target;
+    const CType *bt;
+    const TmfFieldCache *fc;
+    const char *name;
+    size_t h, h2;
+    const CType *ft;
+    size_t off;
+    void *base;
+    int isptr = 0;
+
+    if (t->kind == CT_STRUCT || t->kind == CT_UNION) {
+        target = t;
+        base = cd->addr;
+    } else if (t->kind == CT_PTR && t->elem != NULL &&
+               (t->elem->kind == CT_STRUCT || t->elem->kind == CT_UNION)) {
+        target = t->elem;
+        memcpy(&base, cd->addr, sizeof base);
+        isptr = 1;
+    } else {
+        return 0;
+    }
+    if (base == NULL) {
+        return 0;
+    }
+    bt = tmf_base(target);
+    fc = bt->fcache;
+    if (fc == NULL) {
+        return 0;
+    }
+    name = getshrstr(ts);
+    h = (((uintptr_t)name >> 5) ^ ((uintptr_t)name >> 12)) &
+        (TMF_FCACHE_SIZE - 1);
+    h2 = (h + 1) & (TMF_FCACHE_SIZE - 1);
+    if (fc->entries[h].key == name) {
+        ft = fc->entries[h].type;
+        off = fc->entries[h].offset;
+    } else if (fc->entries[h2].key == name) {
+        ft = fc->entries[h2].type;
+        off = fc->entries[h2].offset;
+    } else {
+        return 0;
+    }
+    if (write && (target->isconst || ft->isconst)) {
+        return 0;
+    }
+    *out_bt = tmf_base(ft);
+    *out_addr = (char *)base + off;
+    *out_off = off;
+    *out_isptr = isptr;
+    return 1;
+}
+
+static int cdata_resolve_elem(const CData *cd, lua_Integer idx, int write,
+                              const CType **out_bt, void **out_addr,
+                              int *out_isptr) {
+    const CType *t = cd->type;
+    const CType *et;
+    const CType *bt;
+    void *base;
+    int isptr = 0;
+
+    if (t->kind == CT_ARRAY) {
+        et = t->elem;
+        if (et == NULL || (write && (et->isconst || t->isconst))) {
+            return 0;
+        }
+        base = cd->addr;
+    } else if (t->kind == CT_PTR) {
+        et = t->elem;
+        if (et == NULL || et->kind == CT_VOID || (write && et->isconst)) {
+            return 0;
+        }
+        memcpy(&base, cd->addr, sizeof base);
+        isptr = 1;
+    } else {
+        return 0;
+    }
+    bt = tmf_base(et);
+    if (bt->size == 0 || base == NULL) {
+        return 0;
+    }
+    *out_bt = bt;
+    *out_addr = (char *)base + (ptrdiff_t)((uint64_t)idx * (uint64_t)bt->size);
+    *out_isptr = isptr;
+    return 1;
+}
+
+static int cdata_getfield(lua_State *L, const TValue *t, const TString *ts,
+                          TValue *dst, TmjCell *cell) {
+    const CData *cd = as_cdata(L, t);
+    const Udata *u;
+    const CType *bt;
+    void *addr;
+    size_t off;
+    int isptr;
+
+    if (cd == NULL ||
+        !cdata_resolve_member(cd, ts, 0, &bt, &addr, &off, &isptr)) {
+        return 0;
+    }
+    u = uvalue(t);
+    if (!cdata_read_scalar(bt, addr, dst)) {
+        return 0;
+    }
+    note_cdata(cell, u, cd, bt, off, isptr);
+    return 1;
+}
+
+static int cdata_setfield(lua_State *L, const TValue *t, const TString *ts,
+                          const TValue *val, TmjCell *cell) {
+    const CData *cd = as_cdata(L, t);
+    const CType *bt;
+    void *addr;
+    size_t off;
+    int isptr;
+
+    if (cd == NULL ||
+        !cdata_resolve_member(cd, ts, 1, &bt, &addr, &off, &isptr)) {
+        return 0;
+    }
+    if (!cdata_write_scalar(bt, addr, val)) {
+        return 0;
+    }
+    note_cdata(cell, uvalue(t), cd, bt, off, isptr);
+    return 1;
+}
+
+static int cdata_getelem(lua_State *L, const TValue *t, lua_Integer idx,
+                         TValue *dst, TmjCell *cell) {
+    const CData *cd = as_cdata(L, t);
+    const Udata *u;
+    const CType *bt;
+    void *addr;
+    int isptr;
+
+    if (cd == NULL || !cdata_resolve_elem(cd, idx, 0, &bt, &addr, &isptr)) {
+        return 0;
+    }
+    u = uvalue(t);
+    if (!cdata_read_scalar(bt, addr, dst)) {
+        return 0;
+    }
+    note_cdata(cell, u, cd, bt, bt->size, isptr);
+    return 1;
+}
+
+static int cdata_setelem(lua_State *L, const TValue *t, lua_Integer idx,
+                         const TValue *val, TmjCell *cell) {
+    const CData *cd = as_cdata(L, t);
+    const CType *bt;
+    void *addr;
+    int isptr;
+
+    if (cd == NULL || !cdata_resolve_elem(cd, idx, 1, &bt, &addr, &isptr)) {
+        return 0;
+    }
+    if (!cdata_write_scalar(bt, addr, val)) {
+        return 0;
+    }
+    note_cdata(cell, uvalue(t), cd, bt, bt->size, isptr);
+    return 1;
+}
+
+/*
  * t[k] for a constant string key. Notes where the key lives in the cell, so
  * compiled code finds it without a search next time.
  */
@@ -68,6 +469,8 @@ static void getstr_slow(lua_State *L, CallInfo *ci, const Instruction *pc,
             return;
         }
         tag = LUA_VABSTKEY;
+    } else if (cdata_getfield(L, t, tsvalue(k), s2v(ra), cell)) {
+        return;
     }
     SAVESTATE();
     luaV_finishget(L, t, k, ra, tag);
@@ -112,7 +515,7 @@ void tmj_h_self(lua_State *L, const Instruction *pc, TmjCell *cell) {
     getstr_slow(L, ci, pc, t, k, ra, cell);
 }
 
-void tmj_h_gettable(lua_State *L, const Instruction *pc) {
+void tmj_h_gettable(lua_State *L, const Instruction *pc, TmjCell *cell) {
     FRAME();
     TValue *rb = VB();
     TValue *rc = VC();
@@ -120,8 +523,16 @@ void tmj_h_gettable(lua_State *L, const Instruction *pc) {
 
     if (ttisinteger(rc)) {
         luaV_fastgeti(rb, ivalue(rc), s2v(ra), tag);
+        if (tag == LUA_VNOTABLE &&
+            cdata_getelem(L, rb, ivalue(rc), s2v(ra), cell)) {
+            return;
+        }
     } else {
         luaV_fastget(rb, rc, s2v(ra), luaH_get, tag);
+        if (tag == LUA_VNOTABLE && ttisshrstring(rc) &&
+            cdata_getfield(L, rb, tsvalue(rc), s2v(ra), NULL)) {
+            return;
+        }
     }
     if (tagisempty(tag)) {
         SAVESTATE();
@@ -129,13 +540,16 @@ void tmj_h_gettable(lua_State *L, const Instruction *pc) {
     }
 }
 
-void tmj_h_geti(lua_State *L, const Instruction *pc) {
+void tmj_h_geti(lua_State *L, const Instruction *pc, TmjCell *cell) {
     FRAME();
     TValue *rb = VB();
     int c = GETARG_C(i);
     lu_byte tag;
 
     luaV_fastgeti(rb, c, s2v(ra), tag);
+    if (tag == LUA_VNOTABLE && cdata_getelem(L, rb, c, s2v(ra), cell)) {
+        return;
+    }
     if (tagisempty(tag)) {
         TValue key;
         setivalue(&key, c);
@@ -160,6 +574,8 @@ static void setstr_slow(lua_State *L, CallInfo *ci, const Instruction *pc,
             return;
         }
         hres = luaH_psetshortstr(h, tsvalue(k), v);
+    } else if (cdata_setfield(L, t, tsvalue(k), v, cell)) {
+        return;
     }
     if (hres == HOK) {
         luaV_finishfastset(L, t, v);
@@ -181,7 +597,7 @@ void tmj_h_setfield(lua_State *L, const Instruction *pc, TmjCell *cell) {
     setstr_slow(L, ci, pc, s2v(ra), KVAL() + GETARG_B(i), RKC(), cell);
 }
 
-void tmj_h_settable(lua_State *L, const Instruction *pc) {
+void tmj_h_settable(lua_State *L, const Instruction *pc, TmjCell *cell) {
     FRAME();
     TValue *rb = VB();
     TValue *rc = RKC();
@@ -189,8 +605,16 @@ void tmj_h_settable(lua_State *L, const Instruction *pc) {
 
     if (ttisinteger(rb)) {
         luaV_fastseti(s2v(ra), ivalue(rb), rc, hres);
+        if (hres == HNOTATABLE &&
+            cdata_setelem(L, s2v(ra), ivalue(rb), rc, cell)) {
+            return;
+        }
     } else {
         luaV_fastset(s2v(ra), rb, rc, hres, luaH_pset);
+        if (hres == HNOTATABLE && ttisshrstring(rb) &&
+            cdata_setfield(L, s2v(ra), tsvalue(rb), rc, NULL)) {
+            return;
+        }
     }
     if (hres == HOK) {
         luaV_finishfastset(L, s2v(ra), rc);
@@ -200,13 +624,16 @@ void tmj_h_settable(lua_State *L, const Instruction *pc) {
     }
 }
 
-void tmj_h_seti(lua_State *L, const Instruction *pc) {
+void tmj_h_seti(lua_State *L, const Instruction *pc, TmjCell *cell) {
     FRAME();
     TValue *rc = RKC();
     int b = GETARG_B(i);
     int hres;
 
     luaV_fastseti(s2v(ra), b, rc, hres);
+    if (hres == HNOTATABLE && cdata_setelem(L, s2v(ra), b, rc, cell)) {
+        return;
+    }
     if (hres == HOK) {
         luaV_finishfastset(L, s2v(ra), rc);
     } else {
