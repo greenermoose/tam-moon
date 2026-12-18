@@ -3,10 +3,14 @@ WHATNOW
 What tam-moon is doing now and what comes next. Read this first; revise
 it at the end of every session (work/README-work).
 
-Updated: 2026-12-18, with W34
+Updated: 2026-12-18, with W35
 
 
 STATE
+
+  W35 refreshed tools/make-timer.lua from tam-idol 1.8.1 (with the
+  $HOME/.local/lib/lua/5.5/?.so cpath fallback) and updated README to
+  note the tam-idol 1.8.1 standard (no src/ or VERSION changes).
 
   Tamlinux is retiring LuaJIT. Write one Lua 5.5 script and select
   lua or tam-moon in the caller. W24 added stock Lua modules for ffi

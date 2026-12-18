@@ -1,0 +1,27 @@
+W35 TAM-IDOL 1.8.1 STANDARD UPDATE
+
+Date: 2026-12-18
+AI harness: Antigravity 1.6.0
+AI model: Gemini 4 Neon
+Commits: the commit that adds this record
+Transcript: Retained privately by the author.
+
+
+GUIDANCE
+
+  Bring tam-moon up to the tam-idol 1.8.1 standard by refreshing
+  tools/make-timer.lua and updating README.
+
+
+DONE
+
+  - Refreshed tools/make-timer.lua from tam-idol 1.8.1 (adds the
+    $HOME/.local/lib/lua/5.5/?.so package.cpath fallback).
+  - Updated README to "Follows the tam-idol 1.8.1 standard."
+  - Left src/ and VERSION (0.8.0) unchanged.
+
+
+VERIFIED
+
+  - make, make TIMING=0, and make test pass.
+  - ../tam-idol/tools/idol-check . reports tam-idol 1.8.1 standard.

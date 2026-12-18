@@ -15,7 +15,7 @@ require a one-time port. Use Lua 5.5 syntax and libraries. For scripts
 that need C calls or the bit library, both runners can use the same
 ffi and bit implementations (arch/ffi.md).
 
-  Follows the tam-idol 1.8.0 standard.
+  Follows the tam-idol 1.8.1 standard.
 
 
 BUILDING
