@@ -1,6 +1,6 @@
-# P09: Optional FFI speed work
+# P09: FFI speed (PH08)
 
-- **Status:** deferred. Steps 15–19 have no assigned versions. They do not block [P10](P10-runner-acceptance.md).
+- **Status:** in progress (PH08, versions `0.7.1`–`0.8.0`; step 15 done).
 - **Goal:** make C calls and cdata access faster on real Lua 5.5 scripts.
 
 Read `plans/P07-working-rules.md`, `arch/ffi.md`, `arch/jit.md` and "How to
@@ -19,9 +19,9 @@ Every step keeps these rules:
 - Each gain must be at least 5% on the benchmark that motivated it, or the
   change is removed.
 
-## Step 15: benchmarks
+## Step 15: benchmarks (version 0.7.1)
 
-Status: not started. No optimizing in this step.
+Status: done (2026-12-17, W29). No optimizing in this step.
 
 Add to `tests/bench/`: a call with an integer, a call with a string, a
 struct member, an array element, `ffi.new` and `ffi.string`. They run under
@@ -29,7 +29,7 @@ tam-moon and plain Lua 5.5 with the shared modules. Compare each
 result before accepting any timing. Record the table in `work/WHATNOW`,
 and profile each with `perf`.
 
-## Step 16: a cheaper general path
+## Step 16: a cheaper general path (version 0.7.2)
 
 Status: not started. Only `src/ffi/`.
 
@@ -43,7 +43,7 @@ Status: not started. Only `src/ffi/`.
 
 This helps code that is not hot too, which is most of what scripts do.
 
-## Step 17: members and elements in compiled code
+## Step 17: members and elements in compiled code (version 0.7.3)
 
 Status: not started.
 
@@ -59,7 +59,7 @@ index that is a float, and a value that does not convert.
 
 **Then stop. Claude reviews.**
 
-## Step 18: C calls in compiled code
+## Step 18: C calls in compiled code (version 0.7.4)
 
 Status: not started.
 
@@ -74,7 +74,7 @@ address across it.
 
 **Then stop. Claude reviews.**
 
-## Step 19: finish
+## Step 19: finish (version 0.8.0)
 
 Status: not started.
 
@@ -99,6 +99,11 @@ None added.
 
 ## Open points
 
-- The targets are first guesses. Step 15 may correct them.
+- Step 15 `perf` profiles (W29) confirm that `luaS_new`, `luaH_getstr`,
+  `tmf_asdata`, `lua_getmetatable`, and `luaV_equalobj` dominate
+  `ffi-member`, `ffi-array`, and `ffi-new`; `tmf_state` registry lookups
+  by string also show up in `ffi-int` and `ffi-str` alongside
+  `tmf_callfun`/`tmf_call`. In `ffi-string`, `internshrstr` (25.8%) is
+  Lua's own string interning cost.
 - Calls and methods between Lua functions are also behind LuaJIT (R6,
   finding 3). Whether they get a phase is for Fred to decide later.

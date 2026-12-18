@@ -87,6 +87,71 @@ add("bits", function()
   return n
 end)
 
+local ffi_mod
+local function ffi_setup()
+  if not ffi_mod then
+    ffi_mod = require("ffi")
+    ffi_mod.cdef[[
+      int abs(int);
+      size_t strlen(const char *);
+      struct tm_bench_pt { int x; int y; };
+    ]]
+  end
+  return ffi_mod
+end
+
+add("ffi-int", function()
+  local ffi = ffi_setup()
+  local abs = ffi.C.abs
+  local s = 0
+  for i = 1, 2000000 do s = s + abs(i - 1000000) end
+  return s
+end)
+add("ffi-str", function()
+  local ffi = ffi_setup()
+  local strlen = ffi.C.strlen
+  local str = "tam-moon ffi benchmark string"
+  local s = 0
+  for _ = 1, 2000000 do s = s + strlen(str) end
+  return s
+end)
+add("ffi-member", function()
+  local ffi = ffi_setup()
+  local p = ffi.new("struct tm_bench_pt")
+  p.x = 0
+  for _ = 1, 2000000 do p.x = p.x + 1 end
+  return p.x
+end)
+add("ffi-array", function()
+  local ffi = ffi_setup()
+  local a = ffi.new("int[64]")
+  for j = 0, 63 do a[j] = j end
+  for i = 0, 1999999 do
+    local j = i & 63
+    a[j] = a[j] + 1
+  end
+  local s = 0
+  for j = 0, 63 do s = s + a[j] end
+  return s
+end)
+add("ffi-new", function()
+  local ffi = ffi_setup()
+  local n = 0
+  for _ = 1, 500000 do
+    local p = ffi.new("struct tm_bench_pt")
+    if p ~= nil then n = n + 1 end
+  end
+  return n
+end)
+add("ffi-string", function()
+  local ffi = ffi_setup()
+  local buf = ffi.new("char[32]")
+  ffi.copy(buf, "tam-moon ffi benchmark")
+  local s = 0
+  for _ = 1, 1000000 do s = s + #ffi.string(buf) end
+  return s
+end)
+
 local want = {}
 for _, n in ipairs(arg) do want[n] = true end
 for _, t in ipairs(tests) do

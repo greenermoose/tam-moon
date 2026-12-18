@@ -4,8 +4,8 @@ Write one Lua 5.5 script and run it unchanged under stock `lua` or
 `tam-moon`. Retire LuaJIT dependencies. Choose the faster correct
 runner for each script on representative workloads.
 
-- **Current version:** `0.7.0` (branch `dev`)
-- **Progress:** 7 of 7 phases done.
+- **Current version:** `0.7.1` (branch `dev`)
+- **Progress:** 7 of 8 phases done (PH08 in progress).
 - **Versioning:** each phase ends at a minor version; patch versions are
   fixes and steps inside a phase.
 
@@ -20,9 +20,12 @@ runner for each script on representative workloads.
 | **PH05** | 0.5.0 | Speed up what real scripts need | [P05-fast-paths.md](plans/P05-fast-paths.md) | Done (2026-12-16) |
 | **PH06** | 0.6.0 | Compare unchanged Lua 5.5 scripts with both runners | [P06-migration-pilot.md](plans/P06-migration-pilot.md) | Done (2026-12-16) |
 | **PH07** | 0.7.0 | Prove compatibility, installation and a real speedup | [P10-runner-acceptance.md](plans/P10-runner-acceptance.md) | Done (2026-12-16) |
+| **PH08** | 0.7.1–0.8.0 | Speed up FFI calls and cdata access | [P09-ffi-speed.md](plans/P09-ffi-speed.md) | In progress |
 
 ## Decided
 
+- 2026-12-17: Open PH08 ([P09](plans/P09-ffi-speed.md), FFI speed) with
+  per-step versions `0.7.1` to `0.8.0` so each step advances `VERSION`.
 - 2026-12-16: Port old LuaJIT code once to Lua 5.5. Choose runners
   outside the script. See [principles](arch/principles.md).
 
@@ -92,9 +95,19 @@ runner for each script on representative workloads.
 | **0.6.2** | Installed scripts work with either runner outside the checkout | Done (2026-12-16) |
 | **0.7.0** | Confirm a repeatable real speedup and record the accepted revision ([R11](reviews/R11-acceptance.md)) | Done (2026-12-16) |
 
-On 2026-12-16 Fred set the finish line at Lua 5.5 compatibility and
-useful speedups. Stop after PH07. [P09](plans/P09-ffi-speed.md) remains
-available if profiles justify it. Its old speed target is optional.
+### Phase PH08: FFI speed (0.7.1–0.8.0) — [P09](plans/P09-ffi-speed.md)
+
+| Version | Milestone | Status |
+| --- | --- | --- |
+| **0.7.1** | Six FFI benchmarks in `tests/bench/`, medians vs stock Lua 5.5, and `perf` profiles | Done (2026-12-17) |
+| **0.7.2** | Cheaper general FFI path in `src/ffi/` | Not started |
+| **0.7.3** | FFI struct members and array elements in compiled code | Not started |
+| **0.7.4** | C calls in compiled code | Not started |
+| **0.8.0** | Repeat P06 measurements, update `arch/` and benchmark table | Not started |
+
+PH07 (0.7.0) remains the accepted compatibility baseline. On 2026-12-17
+Fred opened PH08 to execute [P09](plans/P09-ffi-speed.md) with per-step
+versions.
 
 ## How a milestone is done
 

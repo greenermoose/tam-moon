@@ -1,0 +1,72 @@
+W29 FFI BENCHMARKS AND PERF PROFILES (P09 STEP 15)
+
+Date: 2026-12-17
+AI harness: Antigravity 1.5.32
+AI model: gemini-4-neon
+Commits: the one with this file
+
+GUIDANCE
+
+  Fred: "/plan Do the next work slice of tam-moon" (selected P09 step
+  15, then requested per-step versions for P09 milestones; plan
+  approved).
+
+DONE
+
+  - Verified clean baseline make test on 0.7.0 (4192587): all 13 stages
+    passed, 0 failed.
+  - Opened PH08 (FFI speed, 0.7.1 to 0.8.0) in ROADMAP.md and assigned
+    per-step versions in plans/P09-ffi-speed.md (0.7.1 step 15, 0.7.2
+    step 16, 0.7.3 step 17, 0.7.4 step 18, 0.8.0 step 19). Bumped
+    VERSION to 0.7.1.
+  - Added six FFI benchmarks to tests/bench/bench.lua with a lazy
+    ffi_setup() helper (no src/ or Makefile changes):
+    - ffi-int: 2M C.abs calls (result 1000000000000)
+    - ffi-str: 2M C.strlen calls (result 58000000)
+    - ffi-member: 2M struct member read+write (result 2000000)
+    - ffi-array: 2M int[64] element read+write (result 2002016)
+    - ffi-new: 500k struct allocations (result 500000)
+    - ffi-string: 1M ffi.string calls (result 22000000)
+  - Verified exact output parity across stock lua 5.5.1 (with
+    build/lua55/ffi.so), tam-moon -joff, tam-moon, and tam-moon
+    -jalways before accepting any timing.
+  - Measured 5-run medians with make bench (tam-moon vs lua 5.5.1):
+    ffi-int 0.178 vs 0.222s (1.25x), ffi-str 0.181 vs 0.215s (1.19x),
+    ffi-member 0.447 vs 0.530s (1.19x), ffi-array 0.425 vs 0.476s
+    (1.12x), ffi-new 0.069 vs 0.088s (1.28x), ffi-string 0.091 vs
+    0.102s (1.13x). All 11 existing benchmarks stayed within 5% of
+    0.7.0; 17-benchmark geometric mean is 1.88x.
+  - Profiled each FFI benchmark under build/tam-moon with perf record
+    -F 4000 (top user symbols):
+    - ffi-int (776 samples): tmf_callfun 14.9%, tmf_push 9.3%,
+      lua_touserdata 8.9%, tmf_call 7.4%, luaS_new 5.5%, tmj_h_call
+      4.9%, tmf_store 4.2%, luaD_precall 3.6%.
+    - ffi-str (743 samples): tmf_callfun 15.6%, lua_touserdata 9.7%,
+      tmf_call 7.4%, luaS_new 5.5%, tmf_store 4.3%, luaD_precall 4.1%,
+      tmf_push 3.9%, tmj_h_call 3.2%, tmf_state 2.5%.
+    - ffi-member (1790 samples): luaS_new 10.3%, tmf_asdata 6.0%,
+      lua_touserdata 5.8%, tmf_field_rec 4.7%, lua_type 4.2%,
+      luaH_Hgetshortstr 3.6%, tmf_store 3.3%, tmf_push 3.2%,
+      luaV_equalobj 3.2%, lua_getmetatable 2.8%.
+    - ffi-array (1778 samples): luaS_new 10.2%, luaH_getstr 8.4%,
+      tmf_asdata 5.8%, luaH_Hgetshortstr 5.6%, lua_touserdata 5.5%,
+      lua_type 5.3%, luaV_equalobj 4.6%, tmf_store 3.8%,
+      lua_getmetatable 3.3%, luaD_precall 3.2%.
+    - ffi-new (293 samples): luaS_new 10.3%, tmf_ffi_new 7.7%,
+      luaD_precall 4.4%, malloc 4.4%, luaH_getstr 3.7%, lua_getfield
+      3.3%, lua_newuserdatauv 3.3%, sweepgen 2.8%.
+    - ffi-string (377 samples): internshrstr 25.8%, tmf_ffi_string
+      6.8%, luaS_new 6.4%, tmf_asdata 5.0%, tmj_h_call 4.5%, lua_type
+      4.1%, luaD_precall 3.3%.
+
+FAILED
+
+  - Nothing.
+
+HANDOFF
+
+  - P09 step 15 (0.7.1) is done. Next is P09 step 16 (0.7.2): cheaper
+    general FFI path in src/ffi/ (cached cdata metatable pointers in
+    TmfState, per-struct interned member lookup cache, per-function
+    argument layout). Note perf also shows tmf_state string lookups in
+    C calls and ffi.new.
