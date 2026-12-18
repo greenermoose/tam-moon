@@ -141,9 +141,11 @@ static void tmf_initbuiltins(lua_State *L, TmfState *st) {
     tmf_regtypedef(L, "va_list", ptr);
 }
 
+static const char tmf_state_key = 0;
+
 TmfState *tmf_state(lua_State *L) {
     TmfState *st;
-    lua_getfield(L, LUA_REGISTRYINDEX, "tmf.state");
+    lua_rawgetp(L, LUA_REGISTRYINDEX, &tmf_state_key);
     if (!lua_isnil(L, -1)) {
         st = lua_touserdata(L, -1);
         lua_pop(L, 1);
@@ -152,14 +154,23 @@ TmfState *tmf_state(lua_State *L) {
     lua_pop(L, 1);
     st = lua_newuserdatauv(L, sizeof(TmfState), 0);
     memset(st, 0, sizeof *st);
+    st->mt_cdata_ref = LUA_NOREF;
+    st->typecache_ref = LUA_NOREF;
+    st->fnames_ref = LUA_NOREF;
     /* The metatable's registry key must differ from "tmf.state". */
     luaL_newmetatable(L, "tmf.state.mt");
     lua_pushcfunction(L, tmf_state_gc);
     lua_setfield(L, -2, "__gc");
     lua_setmetatable(L, -2);
     lua_pushvalue(L, -1);
+    lua_rawsetp(L, LUA_REGISTRYINDEX, &tmf_state_key);
+    lua_pushvalue(L, -1);
     lua_setfield(L, LUA_REGISTRYINDEX, "tmf.state");
     lua_pop(L, 1);
+    tmf_table(L, "tmf.typecache");
+    st->typecache_ref = luaL_ref(L, LUA_REGISTRYINDEX);
+    lua_newtable(L);
+    st->fnames_ref = luaL_ref(L, LUA_REGISTRYINDEX);
     tmf_initbuiltins(L, st);
     return st;
 }
@@ -175,6 +186,8 @@ CType *tmf_copytype(TmfState *st, const CType *t) {
     CType *copy = tmf_arena(st, sizeof(CType), sizeof(CType));
     if (copy != NULL) {
         *copy = *t;
+        copy->fcache = NULL;
+        copy->cplan = NULL;
     }
     return copy;
 }

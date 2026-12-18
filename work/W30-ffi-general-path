@@ -1,0 +1,62 @@
+W30 CHEAPER GENERAL FFI PATH (P09 STEP 16)
+
+Date: 2026-12-17
+AI harness: Antigravity 1.6.0
+AI model: gemini-4-neon
+Commits: the one with this file
+
+GUIDANCE
+
+  Fred: "/plan Do the next work slice of tam-moon" (P09 step 16,
+  version 0.7.2; implementation plan approved).
+
+DONE
+
+  - Verified clean baseline make test on 0.7.1 (2ecf509): all 13 stages
+    passed, 0 failed.
+  - Optimized the general FFI path in src/ffi/ only (ctype.h, ctype.c,
+    cdata.c, ffi.c), using only the public Lua 5.5 C API so both
+    tam-moon and build/lua55/ffi.so benefit:
+    - Cached the two cdata metatable pointers (mt_cdata, mt_cdata_gc)
+      and registry refs (mt_cdata_ref, typecache_ref, fnames_ref) in
+      TmfState, switched tmf_state to a lightuserdata registry key,
+      passed TmfState via upvalue 1 to cdata metamethods and ffi
+      library functions (and via TmfLib->st for tmf_ccall), replaced
+      string-based metatable checks in tmf_asdata with pointer
+      comparisons, eliminated duplicate tmf_asdata calls, and looked up
+      tmf.typecache directly by stack value without luaS_new.
+    - Added a lazy 16-slot 2-probe per-struct member cache
+      (TmfFieldCache) on CType keyed by interned short-string pointer
+      (len <= 40), anchoring inserted strings in st->fnames_ref so GC
+      cannot reuse their addresses, while preserving const checks.
+    - Added a lazy per-function ABI argument layout cache (TmfCallPlan)
+      on CType and eliminated the 680-byte memset(&c) + memset(stack)
+      in tmf_callfun, clearing only active argument slots and falling
+      back to the general path for unsupported types or >64 stack
+      words to preserve exact error ordering and messages.
+  - Verified all six FFI benchmarks improved well beyond the 5%
+    threshold (5-run medians, 0.7.1 -> 0.7.2):
+    - ffi-int:    tam-moon 0.178 -> 0.115s (-35.4%), lua 0.222 -> 0.147s
+    - ffi-str:    tam-moon 0.181 -> 0.111s (-38.7%), lua 0.215 -> 0.140s
+    - ffi-member: tam-moon 0.447 -> 0.245s (-45.2%), lua 0.530 -> 0.275s
+    - ffi-array:  tam-moon 0.425 -> 0.240s (-43.5%), lua 0.476 -> 0.270s
+    - ffi-new:    tam-moon 0.069 -> 0.061s (-11.6%), lua 0.088 -> 0.072s
+    - ffi-string: tam-moon 0.091 -> 0.071s (-22.0%), lua 0.102 -> 0.092s
+  - Passed make test (all 13 stages), make sanitize (assertions,
+    ltests.h, ASan, UBSan, LeakSanitizer across all 11 stages), a
+    GC-stress check of the member cache under build/san/tam-moon, and
+    idol-check.
+  - Bumped VERSION to 0.7.2 and updated ROADMAP.md,
+    plans/P09-ffi-speed.md, arch/ffi.md, and work/WHATNOW.
+
+FAILED
+
+  - Nothing.
+
+HANDOFF
+
+  - P09 step 16 (0.7.2) is done. Next is P09 step 17 (0.7.3): FFI
+    struct members and array elements in compiled code (shortcuts in
+    OP_GETFIELD/SETFIELD/GETTABLE/SETTABLE/GETI/SETI helpers, measure
+    before deciding on tmj_x64.dasc emission, then stop for Claude
+    review).

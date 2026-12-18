@@ -28,6 +28,9 @@
 enum { CT_VOID, CT_BOOL, CT_INT, CT_FLOAT, CT_ENUM, CT_PTR, CT_ARRAY,
        CT_STRUCT, CT_UNION, CT_FUNC };
 
+struct TmfFieldCache;
+struct TmfCallPlan;
+
 typedef struct CField {
     char *name;            /* NULL for an anonymous struct or union */
     struct CType *type;
@@ -45,6 +48,8 @@ typedef struct CType {
     int nfields;
     char *name;            /* tag, for messages */
     struct CType *orig;    /* const copy of a tagged type: the original */
+    struct TmfFieldCache *fcache; /* member lookup cache by interned name */
+    struct TmfCallPlan *cplan;    /* precomputed ABI argument placement */
 } CType;
 
 typedef struct TmfBlock {
@@ -58,6 +63,11 @@ typedef struct TmfState {
     lua_State *running;    /* thread inside tmf_call, or NULL */
     int pending;           /* callback error of the innermost
                               tmf_call: one of the values below */
+    const void *mt_cdata;     /* lua_topointer of "tmf.cdata" */
+    const void *mt_cdata_gc;  /* lua_topointer of "tmf.cdata.gc" */
+    int mt_cdata_ref;         /* registry ref to "tmf.cdata" */
+    int typecache_ref;        /* registry ref to "tmf.typecache" */
+    int fnames_ref;           /* registry ref anchoring cached names */
 } TmfState;
 
 #define TMF_NOERROR    0
@@ -124,6 +134,7 @@ int tmf_openffi(lua_State *L);
 void tmf_push(lua_State *L, const CType *t, void *addr, int parent);
 void tmf_store(lua_State *L, const CType *t, void *addr, int idx, int cast);
 const CType *tmf_typearg(lua_State *L, int idx);
+const CType *tmf_typearg_st(lua_State *L, TmfState *st, int idx);
 const CType *tmf_cdtypeof(lua_State *L, int idx);
 void tmf_initcdata(lua_State *L);
 int tmf_ffi_new(lua_State *L);
@@ -149,6 +160,8 @@ int tmf_ffi_gc(lua_State *L);
 ** the pointer it holds, or its own storage, or NULL for a non-cdata.
 */
 int tmf_callfun(lua_State *L, const CType *ft, void *fn, int first);
+int tmf_callfun_st(lua_State *L, TmfState *st, const CType *ft, void *fn,
+                   int first);
 int tmf_cdata_size(lua_State *L, int idx, size_t *out);
 int tmf_cfuncaddr(lua_State *L, int idx, void **addr,
                   const CType **ft);

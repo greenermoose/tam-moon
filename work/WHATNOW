@@ -3,7 +3,7 @@ WHATNOW
 What tam-moon is doing now and what comes next. Read this first; revise
 it at the end of every session (work/README-work).
 
-Updated: 2026-12-17, with W29
+Updated: 2026-12-17, with W30
 
 
 STATE
@@ -13,11 +13,23 @@ STATE
   and bit, matching FFI tests and tools/compare-script (see README).
   The original LuaJIT pilot is historical evidence only.
 
-  Version 0.7.1 on dev. PH01 to PH07 are done (0.7.0 accepted in
+  Version 0.7.2 on dev. PH01 to PH07 are done (0.7.0 accepted in
   reviews/R11-acceptance.md); PH08 (plans/P09-ffi-speed.md, versions
-  0.7.1 to 0.8.0) is in progress with Step 15 done (W29).
-  arch/jit.md and arch/ffi.md describe the runtime, and W5 to W29
+  0.7.1 to 0.8.0) is in progress with Steps 15 and 16 done (W29, W30).
+  arch/jit.md and arch/ffi.md describe the runtime, and W5 to W30
   record how it came about.
+
+  P09 step 16 (W30, 0.7.2) optimized the general FFI C path in
+  src/ffi/ only (no src/jit/, src/lua/, or src/ffi/x64.{c,h} edits),
+  benefiting both tam-moon and stock Lua 5.5 via build/lua55/ffi.so:
+  cached the two cdata metatable pointers and registry refs in
+  TmfState with lightuserdata state lookup and upvalue state in
+  metamethods/library functions, added a GC-safe 16-slot 2-probe
+  per-struct member lookup cache keyed by anchored interned string
+  pointers, and precomputed per-function ABI argument placement
+  (TmfCallPlan) while clearing only active TmfCall slots. All six FFI
+  benchmarks improved by 11.6%-45.2% on tam-moon (9.8%-48.1% on stock
+  Lua 5.5), and make test, make sanitize, and idol-check pass.
 
   P09 step 15 (W29, 0.7.1) opened PH08 with per-step versions
   0.7.1-0.8.0, added six FFI benchmarks (ffi-int, ffi-str, ffi-member,
@@ -79,39 +91,40 @@ STATE
 
 NEXT
 
-  1. P09 step 16 (version 0.7.2, plans/P09-ffi-speed.md): cheaper
-     general FFI path in src/ffi/ only. Cache the two cdata metatable
-     addresses in TmfState to avoid string lookups in tmf_asdata,
-     cache struct member lookup by interned string address per struct
-     type, and precompute argument placement per function type. Check
-     at least 5% gain on the motivating FFI benchmarks with make bench
-     and pass make test, make sanitize and idol-check.
+  1. P09 step 17 (version 0.7.3, plans/P09-ffi-speed.md): FFI struct
+     members and array elements in compiled code. Add cdata shortcuts
+     to the helpers for OP_GETFIELD, OP_SETFIELD, OP_GETTABLE,
+     OP_SETTABLE, OP_GETI and OP_SETI for integers up to 64 bits,
+     double, float and bool; measure before deciding whether to emit
+     loads/stores directly in tmj_x64.dasc. Test guard-failure cases
+     and stop for Claude review.
 
 
 BENCHMARKS
 
-  Version 0.7.1, median of five runs on one machine, in seconds.
-  Measured 2026-12-17 with make bench (geometric mean 1.88x vs lua
-  5.5 across 17 benchmarks; the 6 new FFI rows are unoptimized).
+  Version 0.7.2, median of five runs on one machine, in seconds.
+  Measured 2026-12-17 with make bench (geometric mean 1.86x vs lua
+  5.5 across 17 benchmarks; both runners benefit from the src/ffi/
+  general-path speedup in 0.7.2).
 
               tam-moon  lua5.5  vs lua
-  calls          0.059   0.140   2.39x
-  float-loop     0.035   0.324   9.34x
-  sieve          0.039   0.144   3.69x
-  fields         0.090   0.443   4.91x
-  methods        0.291   0.675   2.32x
-  closures       0.407   0.462   1.13x
-  strings        1.609   1.536   0.95x
-  patterns       0.126   0.128   1.02x
-  sort           0.081   0.093   1.16x
-  byte-scan      0.090   0.332   3.69x
-  bits           0.068   0.252   3.69x
-  ffi-int        0.178   0.222   1.25x
-  ffi-str        0.181   0.215   1.19x
-  ffi-member     0.447   0.530   1.19x
-  ffi-array      0.425   0.476   1.12x
-  ffi-new        0.069   0.088   1.28x
-  ffi-string     0.091   0.102   1.13x
+  calls          0.057   0.140   2.44x
+  float-loop     0.035   0.324   9.33x
+  sieve          0.055   0.149   2.69x
+  fields         0.096   0.444   4.62x
+  methods        0.287   0.706   2.46x
+  closures       0.419   0.465   1.11x
+  strings        1.698   1.615   0.95x
+  patterns       0.129   0.129   1.00x
+  sort           0.081   0.095   1.17x
+  byte-scan      0.090   0.333   3.72x
+  bits           0.066   0.253   3.83x
+  ffi-int        0.115   0.147   1.28x
+  ffi-str        0.111   0.140   1.26x
+  ffi-member     0.245   0.275   1.12x
+  ffi-array      0.240   0.270   1.12x
+  ffi-new        0.061   0.072   1.17x
+  ffi-string     0.071   0.092   1.29x
 
 
 WAITING FOR FRED

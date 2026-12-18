@@ -21,10 +21,14 @@ A C type is a `CType`: its kind, size and alignment, and what it
 points to, holds or returns. A struct, union or function type also
 holds its fields or parameters (`CField`). Types are made once and
 shared. They are carved from arena blocks owned by one userdata in
-the registry (`TmfState`, key `tmf.state`), which is freed when the
+the registry (`TmfState`, key `tmf.state`, also keyed by a light
+userdata pointer for fast lookup), which is freed when the
 state closes. Nothing frees a type, so a `CType *` stays valid; a
 `const` version is a copy, and a tag completed later fills in the
-object earlier pointers already refer to.
+object earlier pointers already refer to. Struct and union types
+lazily cache member lookups by anchored interned string address
+(`TmfFieldCache`), and function types lazily cache their fixed
+argument register/stack placement (`TmfCallPlan`).
 
 Names live in registry tables: `tmf.types` for typedefs, `tmf.tags`
 for `struct S` and the like, `tmf.consts` for `static const int`
@@ -65,10 +69,12 @@ cached in the library's user value table after the first access;
 its upvalues are the library, the function's type and its address.
 
 Calling goes through one path (`tmf_callfun` in `ffi.c`), for
-`ffi.C` closures and function pointer cdata alike. Each argument
-is converted with `tmf_store` into an 8-byte slot, then placed by
-the ABI rules in `x64.h`: integers and pointers in registers or
-stack words, `float` and `double` in fp registers. No code is
+`ffi.C` closures and function pointer cdata alike. Fixed parameter
+register and stack placement is computed once per function type
+(`TmfCallPlan`), and each argument is converted with `tmf_store`
+into only the active 8-byte slots of `TmfCall` by the ABI rules in
+`x64.h`: integers and pointers in registers or stack words, `float`
+and `double` in fp registers. No code is
 generated for a call; `tmf_call` in `x64.c` makes any call from a
 filled `TmfCall`. All conversions happen before the call, and
 `errno` is saved around it (`errno = st->err`, call,

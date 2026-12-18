@@ -1,6 +1,6 @@
 # P09: FFI speed (PH08)
 
-- **Status:** in progress (PH08, versions `0.7.1`–`0.8.0`; step 15 done).
+- **Status:** in progress (PH08, versions `0.7.1`–`0.8.0`; steps 15–16 done).
 - **Goal:** make C calls and cdata access faster on real Lua 5.5 scripts.
 
 Read `plans/P07-working-rules.md`, `arch/ffi.md`, `arch/jit.md` and "How to
@@ -31,7 +31,7 @@ and profile each with `perf`.
 
 ## Step 16: a cheaper general path (version 0.7.2)
 
-Status: not started. Only `src/ffi/`.
+Status: done (2026-12-17, W30). Only `src/ffi/`.
 
 - `tmf_asdata` finds the two cdata metatables by name on every access, with
   a string lookup and a comparison. Keep their addresses in the state and
