@@ -42,6 +42,33 @@ typedef struct TmfFieldCache {
     TmfFieldCacheEntry entries[TMF_FCACHE_SIZE];
 } TmfFieldCache;
 
+/*
+** A name's first slot in a member cache; the next slot is its second
+** chance. The key is the address of an interned short string, which
+** stays unique because every cached name is anchored in the registry.
+** cdata.c fills the cache and the JIT reads it, both through these.
+*/
+static inline size_t tmf_fcache_slot(const char *name) {
+    return (((uintptr_t)name >> 5) ^ ((uintptr_t)name >> 12)) &
+           (TMF_FCACHE_SIZE - 1);
+}
+
+static inline const TmfFieldCacheEntry *
+tmf_fcache_find(const TmfFieldCache *fc, const char *name) {
+    size_t h = tmf_fcache_slot(name);
+    size_t h2 = (h + 1) & (TMF_FCACHE_SIZE - 1);
+    if (fc == NULL) {
+        return NULL;
+    }
+    if (fc->entries[h].key == name) {
+        return &fc->entries[h];
+    }
+    if (fc->entries[h2].key == name) {
+        return &fc->entries[h2];
+    }
+    return NULL;
+}
+
 struct TmfCallPlan;
 
 typedef uint64_t (*TmfStubFn)(void *fn, const uint64_t *args);

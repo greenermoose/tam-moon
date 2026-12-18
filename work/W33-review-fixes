@@ -1,0 +1,49 @@
+W33 REVIEW OF P09 STEPS 16 TO 18, AND ITS FIXES (0.7.5)
+
+Date: 2026-12-18
+AI harness: Claude Code 2.1.352
+AI model: Claude Opus 5.5
+Commits: the one with this file
+
+GUIDANCE
+
+  Fred: "Review the work done in tam-moon. Look for bugs, clarity of
+  code, and opportunities for refactoring so code is more concise but
+  still correct and easier to understand and maintain." Then: "Solve
+  problems 1-3 and do refactors 1 and 2. Do you think #6 will provide a
+  speed up or not?" and "Commit it when the tests pass".
+
+DONE
+
+  - Reviewed steps 16 to 18 (reviews/R12-ffi-steps-16-18.md). No
+    finding breaks a program.
+  - Stubs no longer pin function arenas: tmj_mallocperm in src/jit/tmj.c
+    gives the shared entry stubs and FFI call stubs 4 KiB arenas of
+    their own, which are never reused; function arenas never hold them.
+  - fastffi raises "stack overflow in callback" without a position, as
+    the general path does.
+  - One member cache lookup, tmf_fcache_slot and tmf_fcache_find in
+    src/ffi/ctype.h, used by cdata.c and the JIT.
+  - tmf_callfun_st has one argument path, the call plan; tmf_noplan
+    raises the old errors in the old order; tmf_sext extends.
+  - cdata_read_scalar, cdata_write_scalar and ffi_eligible all go
+    through cdata_kind; ffi_int_size_ok is gone.
+  - Measured R12 finding 6: the stub saves about 43 ns per call, and a
+    callback costs 660 to 990 ns, so function pointer parameters stay on
+    the general path.
+  - make test passes (17 FFI files, 551 compat checks, 0 failed), and
+    make sanitize passes (assertions, ASan, UBSan; 550 compat checks,
+    0 failed).
+  - VERSION 0.7.5; ROADMAP.md, arch/jit.md and arch/ffi.md updated.
+
+FAILED
+
+  - A test that asserts mapped code memory after arena churn: arena
+    counts move with GC timing (one extra jit.status call shifted a
+    whole arena), so no threshold was reliable. Dropped; R12 finding 1
+    records the measurements instead.
+
+HANDOFF
+
+  - Next is P09 step 19 (0.8.0). R12 finding 7 lists small cleanups
+    left undone.

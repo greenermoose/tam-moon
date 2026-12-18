@@ -16,13 +16,22 @@
 #include "jit/tmj_int.h"
 
 #define ARENA_SIZE ((size_t)256 << 10)
+#define PERM_ARENA_SIZE ((size_t)4 << 10)
 
-uint8_t *tmj_malloc(TmjState *J, size_t size, TmjArena **arena) {
+/* Function code and permanent code never share an arena: an arena whose
+ * functions are all gone is reused from the start, which permanent code
+ * would prevent, and permanent arenas are never reused. */
+static uint8_t *arena_alloc(TmjState *J, size_t size, int perm,
+                            TmjArena **arena) {
     TmjArena *a;
     size_t need = (size + 63) & ~(size_t)63;
+    size_t minsize = perm ? PERM_ARENA_SIZE : ARENA_SIZE;
 
     for (a = J->arenas; a != NULL; a = a->next) {
-        if (a->live == 0) {
+        if (a->perm != perm) {
+            continue;
+        }
+        if (!perm && a->live == 0) {
             a->used = 0;
         }
         if (a->size - a->used >= need) {
@@ -30,8 +39,8 @@ uint8_t *tmj_malloc(TmjState *J, size_t size, TmjArena **arena) {
         }
     }
     if (a == NULL) {
-        size_t bytes = need > ARENA_SIZE ? (need + 4095) & ~(size_t)4095
-                                         : ARENA_SIZE;
+        size_t bytes = need > minsize ? (need + 4095) & ~(size_t)4095
+                                      : minsize;
         void *m;
 
         if (J->mcode + bytes > TMJ_MAXMCODE) {
@@ -51,6 +60,7 @@ uint8_t *tmj_malloc(TmjState *J, size_t size, TmjArena **arena) {
         a->size = bytes;
         a->used = 0;
         a->live = 0;
+        a->perm = perm;
         a->next = J->arenas;
         J->arenas = a;
         J->mcode += bytes;
@@ -61,6 +71,14 @@ uint8_t *tmj_malloc(TmjState *J, size_t size, TmjArena **arena) {
     a->used += need;
     a->live++;
     return a->base + (a->used - need);
+}
+
+uint8_t *tmj_malloc(TmjState *J, size_t size, TmjArena **arena) {
+    return arena_alloc(J, size, 0, arena);
+}
+
+uint8_t *tmj_mallocperm(TmjState *J, size_t size, TmjArena **arena) {
+    return arena_alloc(J, size, 1, arena);
 }
 
 int tmj_mcommit(TmjArena *arena) {

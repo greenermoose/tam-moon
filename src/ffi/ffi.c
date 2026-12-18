@@ -35,13 +35,12 @@ typedef struct TmfLib {
 } TmfLib;
 
 enum { TMF_ARG_GPR = 0, TMF_ARG_FPR = 1, TMF_ARG_STACK = 2 };
-enum { TMF_SEXT_NONE = 0, TMF_SEXT_8 = 1, TMF_SEXT_16 = 2, TMF_SEXT_32 = 3 };
 enum { TMF_RET_VOID = 0, TMF_RET_GPR = 1, TMF_RET_FPR = 2 };
 
 typedef struct TmfArgLoc {
     uint8_t where;
     uint8_t slot;
-    uint8_t sext;
+    uint8_t sext;          /* bytes of a signed integer to extend, or 0 */
 } TmfArgLoc;
 
 typedef struct TmfCallPlan {
@@ -52,9 +51,12 @@ typedef struct TmfCallPlan {
     TmfArgLoc *args;
 } TmfCallPlan;
 
-/* Precomputes register/stack placement for fixed parameters once per
-** function type. Returns NULL for unsupported types or >64 stack words
-** so the general path runs and raises the exact error. */
+/* Precomputes register and stack placement for the fixed parameters,
+** once per function type. Returns NULL for what calls cannot pass or
+** return (a struct or union by value, long double, an array result, more
+** than 64 stack words) and when out of memory; tmf_noplan then raises the
+** error. A NULL result is not cached, so nothing is allocated before
+** every check has passed. */
 static const TmfCallPlan *tmf_build_callplan(TmfState *st, const CType *ft) {
     CType *bft = (CType *)tmf_base(ft);
     const CType *rt = bft->elem;
@@ -76,25 +78,14 @@ static const TmfCallPlan *tmf_build_callplan(TmfState *st, const CType *ft) {
             return NULL;
         }
         if (pt->kind == CT_FLOAT) {
-            if (nfpr < 8) {
-                nfpr++;
-            }
-            else if (nstack < 64) {
-                nstack++;
-            }
-            else {
-                return NULL;
-            }
-        }
-        else if (ngpr < 6) {
-            ngpr++;
-        }
-        else if (nstack < 64) {
-            nstack++;
+            nfpr++;
         }
         else {
-            return NULL;
+            ngpr++;
         }
+    }
+    if ((ngpr > 6 ? ngpr - 6 : 0) + (nfpr > 8 ? nfpr - 8 : 0) > 64) {
+        return NULL;
     }
     plan = tmf_arena(st, sizeof(TmfCallPlan), 16);
     if (plan == NULL) {
@@ -108,35 +99,17 @@ static const TmfCallPlan *tmf_build_callplan(TmfState *st, const CType *ft) {
     }
     ngpr = 0;
     nfpr = 0;
-    nstack = 0;
     for (i = 0; i < nf; i++) {
         const CType *pt = bft->fields[i].type;
         const CType *bt = tmf_base(pt);
-        uint8_t sext = TMF_SEXT_NONE;
-        if ((bt->kind == CT_INT || bt->kind == CT_ENUM) &&
-            bt->size < 8 && !bt->isunsigned) {
-            if (bt->size == 1) {
-                sext = TMF_SEXT_8;
-            }
-            else if (bt->size == 2) {
-                sext = TMF_SEXT_16;
-            }
-            else if (bt->size == 4) {
-                sext = TMF_SEXT_32;
-            }
+        args[i].sext = (bt->kind == CT_INT || bt->kind == CT_ENUM) &&
+                       bt->size < 8 && !bt->isunsigned ? (uint8_t)bt->size
+                                                       : 0;
+        if (pt->kind == CT_FLOAT && nfpr < 8) {
+            args[i].where = TMF_ARG_FPR;
+            args[i].slot = (uint8_t)nfpr++;
         }
-        args[i].sext = sext;
-        if (pt->kind == CT_FLOAT) {
-            if (nfpr < 8) {
-                args[i].where = TMF_ARG_FPR;
-                args[i].slot = (uint8_t)nfpr++;
-            }
-            else {
-                args[i].where = TMF_ARG_STACK;
-                args[i].slot = (uint8_t)nstack++;
-            }
-        }
-        else if (ngpr < 6) {
+        else if (pt->kind != CT_FLOAT && ngpr < 6) {
             args[i].where = TMF_ARG_GPR;
             args[i].slot = (uint8_t)ngpr++;
         }
@@ -160,6 +133,60 @@ static const TmfCallPlan *tmf_build_callplan(TmfState *st, const CType *ft) {
     plan->args = args;
     bft->cplan = plan;
     return plan;
+}
+
+/* A signed integer of size bytes, held in the low bytes of v, extended
+** to 64 bits as the ABI wants. */
+static uint64_t tmf_sext(uint64_t v, int size) {
+    switch (size) {
+    case 1:
+        return (uint64_t)(int64_t)(int8_t)v;
+    case 2:
+        return (uint64_t)(int64_t)(int16_t)v;
+    case 4:
+        return (uint64_t)(int64_t)(int32_t)v;
+    default:
+        return v;
+    }
+}
+
+/* Raises the error a call of type ft meets when tmf_build_callplan finds
+** no plan, as the call would have met it: the result type first, then
+** each argument in order, converting it to raise any conversion error
+** (long double among them) before the next argument's. */
+static int tmf_noplan(lua_State *L, const CType *ft, int first) {
+    const CType *rt = ft->elem;
+    int ngpr = 0;
+    int nfpr = 0;
+    int nstack = 0;
+    int i;
+    if (rt != NULL && (rt->kind == CT_STRUCT || rt->kind == CT_UNION ||
+                       rt->kind == CT_ARRAY)) {
+        char tn[160];
+        tmf_typename(tn, sizeof tn, rt);
+        return luaL_error(L, "returning '%s' by value is not supported", tn);
+    }
+    if (rt != NULL && rt->kind == CT_FLOAT && rt->size > 8) {
+        /* It would come back in an x87 register we never pop. */
+        return luaL_error(L, "returning 'long double' is not supported");
+    }
+    for (i = 0; i < ft->nfields; i++) {
+        const CType *pt = ft->fields[i].type;
+        uint64_t slot = 0;
+        if (pt->kind == CT_STRUCT || pt->kind == CT_UNION) {
+            char tn[160];
+            tmf_typename(tn, sizeof tn, pt);
+            return luaL_error(L, "passing '%s' by value is not supported",
+                              tn);
+        }
+        tmf_store(L, pt, &slot, first + i, 0);
+        if (pt->kind == CT_FLOAT ? nfpr++ >= 8 : ngpr++ >= 6) {
+            if (nstack++ >= 64) {
+                return luaL_error(L, "too many arguments for function call");
+            }
+        }
+    }
+    return luaL_error(L, "not enough memory");
 }
 
 /* ------------------------------------------------------------------ */
@@ -235,9 +262,7 @@ int tmf_callfun_st(lua_State *L, TmfState *st, const CType *ft, void *fn,
     const TmfCallPlan *plan;
     int narg = lua_gettop(L) - first + 1;
     int nf = ft->nfields;
-    int ngpr = 0;
-    int nfpr = 0;
-    int nstack = 0;
+    int ngpr, nfpr, nstack;
     int i;
     if (narg < 0) {
         narg = 0;
@@ -253,110 +278,26 @@ int tmf_callfun_st(lua_State *L, TmfState *st, const CType *ft, void *fn,
     }
     rt = ft->elem;
     plan = tmf_base(ft)->cplan;
-    if (plan == NULL) {
-        plan = tmf_build_callplan(st, ft);
+    if (plan == NULL && (plan = tmf_build_callplan(st, ft)) == NULL) {
+        return tmf_noplan(L, ft, first);
     }
-    if (plan != NULL) {
-        for (i = 0; i < nf; i++) {
-            const TmfArgLoc *loc = &plan->args[i];
-            uint64_t *dst;
-            if (loc->where == TMF_ARG_GPR) {
-                dst = &c.gpr[loc->slot];
-            }
-            else if (loc->where == TMF_ARG_FPR) {
-                dst = &c.fpr[loc->slot];
-            }
-            else {
-                dst = &stack[loc->slot];
-            }
-            *dst = 0;
-            tmf_store(L, ft->fields[i].type, dst, first + i, 0);
-            if (loc->sext != TMF_SEXT_NONE) {
-                if (loc->sext == TMF_SEXT_32) {
-                    *dst = (uint64_t)(int64_t)(int32_t)*dst;
-                }
-                else if (loc->sext == TMF_SEXT_16) {
-                    *dst = (uint64_t)(int64_t)(int16_t)*dst;
-                }
-                else {
-                    *dst = (uint64_t)(int64_t)(int8_t)*dst;
-                }
-            }
-        }
-        ngpr = plan->ngpr;
-        nfpr = plan->nfpr;
-        nstack = plan->nstack;
-        if (narg > nf) {
-            tmf_pack_varargs(L, &c, stack, first, nf, narg,
-                             &ngpr, &nfpr, &nstack);
-        }
+    /* Only the slots in use are cleared; tmf_call loads the rest into
+    ** registers the callee does not read. */
+    for (i = 0; i < nf; i++) {
+        const TmfArgLoc *loc = &plan->args[i];
+        uint64_t *dst = loc->where == TMF_ARG_GPR ? &c.gpr[loc->slot]
+                      : loc->where == TMF_ARG_FPR ? &c.fpr[loc->slot]
+                      : &stack[loc->slot];
+        *dst = 0;
+        tmf_store(L, ft->fields[i].type, dst, first + i, 0);
+        *dst = tmf_sext(*dst, loc->sext);
     }
-    else {
-        if (rt != NULL && (rt->kind == CT_STRUCT || rt->kind == CT_UNION ||
-                           rt->kind == CT_ARRAY)) {
-            char tn[160];
-            tmf_typename(tn, sizeof tn, rt);
-            return luaL_error(L, "returning '%s' by value is not supported",
-                              tn);
-        }
-        if (rt != NULL && rt->kind == CT_FLOAT && rt->size > 8) {
-            /* It would come back in an x87 register we never pop. */
-            return luaL_error(L, "returning 'long double' is not supported");
-        }
-        memset(&c, 0, sizeof c);
-        memset(stack, 0, sizeof stack);
-        for (i = 0; i < nf; i++) {
-            const CType *pt = ft->fields[i].type;
-            uint64_t slot = 0;
-            if (pt->kind == CT_STRUCT || pt->kind == CT_UNION) {
-                char tn[160];
-                tmf_typename(tn, sizeof tn, pt);
-                return luaL_error(L, "passing '%s' by value is not supported",
-                                  tn);
-            }
-            tmf_store(L, pt, &slot, first + i, 0);
-            {
-                const CType *bt = tmf_base(pt);
-                if ((bt->kind == CT_INT || bt->kind == CT_ENUM) &&
-                    bt->size < 8 && !bt->isunsigned) {
-                    if (bt->size == 1) {
-                        slot = (uint64_t)(int64_t)(int8_t)slot;
-                    }
-                    else if (bt->size == 2) {
-                        slot = (uint64_t)(int64_t)(int16_t)slot;
-                    }
-                    else if (bt->size == 4) {
-                        slot = (uint64_t)(int64_t)(int32_t)slot;
-                    }
-                }
-            }
-            if (pt->kind == CT_FLOAT) {
-                if (nfpr < 8) {
-                    c.fpr[nfpr++] = slot;
-                }
-                else {
-                    if (nstack >= 64) {
-                        return luaL_error(L, "too many arguments for function "
-                                             "call");
-                    }
-                    stack[nstack++] = slot;
-                }
-            }
-            else if (ngpr < 6) {
-                c.gpr[ngpr++] = slot;
-            }
-            else {
-                if (nstack >= 64) {
-                    return luaL_error(L, "too many arguments for function "
-                                         "call");
-                }
-                stack[nstack++] = slot;
-            }
-        }
-        if (narg > nf) {
-            tmf_pack_varargs(L, &c, stack, first, nf, narg,
-                             &ngpr, &nfpr, &nstack);
-        }
+    ngpr = plan->ngpr;
+    nfpr = plan->nfpr;
+    nstack = plan->nstack;
+    if (narg > nf) {
+        tmf_pack_varargs(L, &c, stack, first, nf, narg,
+                         &ngpr, &nfpr, &nstack);
     }
     c.stack = stack;
     c.nstack = (uint32_t)nstack;
@@ -385,27 +326,10 @@ int tmf_callfun_st(lua_State *L, TmfState *st, const CType *ft, void *fn,
             return luaL_error(L, "stack overflow in callback");
         }
     }
-    if (plan != NULL) {
-        if (plan->retkind == TMF_RET_VOID) {
-            return 0;
-        }
-        if (plan->retkind == TMF_RET_FPR) {
-            tmf_push(L, rt, &c.xmm0, 0);
-        }
-        else {
-            tmf_push(L, rt, &c.rax, 0);
-        }
-        return 1;
-    }
-    if (rt != NULL && rt->kind == CT_VOID) {
+    if (plan->retkind == TMF_RET_VOID) {
         return 0;
     }
-    if (rt != NULL && rt->kind == CT_FLOAT) {
-        tmf_push(L, rt, &c.xmm0, 0);
-    }
-    else {
-        tmf_push(L, rt, &c.rax, 0);
-    }
+    tmf_push(L, rt, plan->retkind == TMF_RET_FPR ? &c.xmm0 : &c.rax, 0);
     return 1;
 }
 

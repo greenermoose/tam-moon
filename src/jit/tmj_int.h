@@ -23,6 +23,7 @@ typedef struct TmjArena {
     size_t size;
     size_t used;
     int live;   /* functions whose code is in here */
+    int perm;   /* holds code that lives as long as the state */
 } TmjArena;
 
 struct CType;
@@ -53,6 +54,10 @@ typedef struct TmjState {
 /* Reserve size bytes of writable code memory. Returns NULL when out of
  * memory or over the limit. Finish with tmj_mcommit before running it. */
 uint8_t *tmj_malloc(TmjState *J, size_t size, TmjArena **arena);
+/* The same for code kept until the state closes: the shared stubs and FFI
+ * call stubs. It goes in small arenas of its own, so it never keeps a
+ * function's arena from being reused. Never tmj_mfree its arena. */
+uint8_t *tmj_mallocperm(TmjState *J, size_t size, TmjArena **arena);
 /* Make the arena executable again. Returns 0, or -1 on failure. */
 int tmj_mcommit(TmjArena *arena);
 void tmj_mfree(TmjArena *arena);

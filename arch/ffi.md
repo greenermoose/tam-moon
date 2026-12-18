@@ -71,7 +71,9 @@ its upvalues are the library, the function's type and its address.
 Calling goes through one path (`tmf_callfun` in `ffi.c`), for
 `ffi.C` closures and function pointer cdata alike. Fixed parameter
 register and stack placement is computed once per function type
-(`TmfCallPlan`), and each argument is converted with `tmf_store`
+(`TmfCallPlan`); a type that cannot have one (a struct or union by
+value, `long double`, more than 64 stack words) raises its error from
+`tmf_noplan`. Each argument is converted with `tmf_store`
 into only the active 8-byte slots of `TmfCall` by the ABI rules in
 `x64.h`: integers and pointers in registers or stack words, `float`
 and `double` in fp registers. No code is

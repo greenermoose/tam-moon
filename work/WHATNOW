@@ -3,7 +3,7 @@ WHATNOW
 What tam-moon is doing now and what comes next. Read this first; revise
 it at the end of every session (work/README-work).
 
-Updated: 2026-12-17, with W32
+Updated: 2026-12-18, with W33
 
 
 STATE
@@ -13,11 +13,20 @@ STATE
   and bit, matching FFI tests and tools/compare-script (see README).
   The original LuaJIT pilot is historical evidence only.
 
-  Version 0.7.4 on dev. PH01 to PH07 are done (0.7.0 accepted in
+  Version 0.7.5 on dev. PH01 to PH07 are done (0.7.0 accepted in
   reviews/R11-acceptance.md); PH08 (plans/P09-ffi-speed.md, versions
-  0.7.1 to 0.8.0) is in progress with Steps 15 to 18 done (W29 to W32;
-  Steps 17 and 18 await Claude review). arch/jit.md and arch/ffi.md
-  describe the runtime, and W5 to W32 record how it came about.
+  0.7.1 to 0.8.0) is in progress with Steps 15 to 18 done (W29 to W32)
+  and reviewed (reviews/R12-ffi-steps-16-18.md). arch/jit.md and
+  arch/ffi.md describe the runtime, and W5 to W33 record how it came
+  about.
+
+  The R12 review (W33, 0.7.5) found nothing that breaks a program.
+  Fixed: stubs now go in small permanent arenas of their own
+  (tmj_mallocperm) instead of pinning function arenas; fastffi's
+  callback stack error carries no position, like the general path;
+  one shared member cache lookup in src/ffi/ctype.h. Simplified:
+  tmf_callfun_st has one argument path (the call plan, tmf_noplan for
+  errors), and the JIT's scalar helpers all use cdata_kind.
 
   P09 step 18 (W32, 0.7.4) added compiled C-call stubs for FFI calls
   with at most six integer, bool or non-callback pointer arguments and
@@ -130,10 +139,9 @@ STATE
 
 NEXT
 
-  1. Claude review of P09 steps 17 and 18 (0.7.3–0.7.4, W31–W32), then
-     P09 step 19 (version 0.8.0, plans/P09-ffi-speed.md): repeat P06
+  1. P09 step 19 (version 0.8.0, plans/P09-ffi-speed.md): repeat P06
      measurements, update arch/ffi.md, arch/jit.md and the benchmark
-     table, and close PH08.
+     table, and close PH08. R12 finding 7 lists optional cleanups.
 
 
 BENCHMARKS

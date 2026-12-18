@@ -45,7 +45,7 @@ and also recognizes `ffi.C` C closures (`tmf_ccall`) whose function type
 takes at most six integer, bool or non-callback pointer arguments and
 returns an integer, bool, pointer or `void`. For each eligible function
 type, `tmj_buildffistub` in `tmj_x64.dasc` generates one small x86-64
-stub in the JIT code arena that loads the active argument registers with
+stub in a stub arena (see Code memory) that loads the active argument registers with
 ABI sign/zero extension and calls the C function (keeping no Lua stack
 address across the call). `tmj_h_call` converts arguments before calling,
 saves and restores `errno` and callback state (`running`/`pending`)
@@ -92,7 +92,10 @@ while a value is only in a CPU register.
 
 Code lives in arenas that are writable while code is being added and
 executable afterwards, never both. Each Lua state has its own, up to
-64 MB. An arena is freed with the last function in it.
+64 MB. An arena whose functions are all gone is reused from its start.
+Code kept until the state closes, the shared entry and exit stubs and
+the FFI call stubs, goes in small arenas of its own (`tmj_mallocperm`),
+so it never keeps a function arena from being reused.
 
 ## Control
 

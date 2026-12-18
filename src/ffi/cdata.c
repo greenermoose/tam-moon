@@ -890,19 +890,11 @@ static const CType *tmf_field_cached(lua_State *L, TmfState *st,
                                      size_t *off) {
     CType *bt = (CType *)tmf_base(target);
     TmfFieldCache *fc = bt->fcache;
-    size_t h = (((uintptr_t)name >> 5) ^ ((uintptr_t)name >> 12)) &
-               (TMF_FCACHE_SIZE - 1);
-    size_t h2 = (h + 1) & (TMF_FCACHE_SIZE - 1);
+    const TmfFieldCacheEntry *e = tmf_fcache_find(fc, name);
     const CType *ft;
-    if (fc != NULL) {
-        if (fc->entries[h].key == name) {
-            *off = fc->entries[h].offset;
-            return fc->entries[h].type;
-        }
-        if (fc->entries[h2].key == name) {
-            *off = fc->entries[h2].offset;
-            return fc->entries[h2].type;
-        }
+    if (e != NULL) {
+        *off = e->offset;
+        return e->type;
     }
     ft = tmf_field(bt, name, off);
     if (ft != NULL && len <= TMF_FCACHE_MAXLEN) {
@@ -911,6 +903,8 @@ static const CType *tmf_field_cached(lua_State *L, TmfState *st,
             bt->fcache = fc;
         }
         if (fc != NULL) {
+            size_t h = tmf_fcache_slot(name);
+            size_t h2 = (h + 1) & (TMF_FCACHE_SIZE - 1);
             size_t slot = (fc->entries[h].key == NULL) ? h :
                           (fc->entries[h2].key == NULL ? h2 : h);
             lua_rawgeti(L, LUA_REGISTRYINDEX, st->fnames_ref);

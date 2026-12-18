@@ -25,6 +25,7 @@
 #include "lgc.h"
 #include "lobject.h"
 #include "lopcodes.h"
+#include "lstring.h"
 #include "ltable.h"
 #include "ltm.h"
 #include "lvm.h"
@@ -99,154 +100,9 @@ static const CData *as_cdata(lua_State *L, const TValue *t) {
     return (const CData *)getudatamem(u);
 }
 
-static int cdata_read_scalar(const CType *bt, const void *addr, TValue *dst) {
-    switch (bt->kind) {
-    case CT_INT:
-    case CT_ENUM:
-        switch (bt->size) {
-        case 1: {
-            uint8_t v;
-            memcpy(&v, addr, sizeof v);
-            setivalue(dst, bt->isunsigned ? (lua_Integer)v
-                                          : (lua_Integer)(int8_t)v);
-            return 1;
-        }
-        case 2: {
-            uint16_t v;
-            memcpy(&v, addr, sizeof v);
-            setivalue(dst, bt->isunsigned ? (lua_Integer)v
-                                          : (lua_Integer)(int16_t)v);
-            return 1;
-        }
-        case 4: {
-            uint32_t v;
-            memcpy(&v, addr, sizeof v);
-            setivalue(dst, bt->isunsigned ? (lua_Integer)v
-                                          : (lua_Integer)(int32_t)v);
-            return 1;
-        }
-        case 8: {
-            uint64_t v;
-            memcpy(&v, addr, sizeof v);
-            setivalue(dst, (lua_Integer)v);
-            return 1;
-        }
-        default:
-            return 0;
-        }
-    case CT_FLOAT:
-        if (bt->size == 4) {
-            float f;
-            memcpy(&f, addr, sizeof f);
-            setfltvalue(dst, (lua_Number)f);
-            return 1;
-        }
-        if (bt->size == 8) {
-            double d;
-            memcpy(&d, addr, sizeof d);
-            setfltvalue(dst, (lua_Number)d);
-            return 1;
-        }
-        return 0;
-    case CT_BOOL:
-        if (bt->size == 1) {
-            unsigned char b;
-            memcpy(&b, addr, sizeof b);
-            if (b != 0) {
-                setbtvalue(dst);
-            } else {
-                setbfvalue(dst);
-            }
-            return 1;
-        }
-        return 0;
-    default:
-        return 0;
-    }
-}
-
-static int cdata_write_scalar(const CType *bt, void *addr, const TValue *val) {
-    switch (bt->kind) {
-    case CT_INT:
-    case CT_ENUM: {
-        uint64_t u;
-        if (ttisinteger(val)) {
-            u = (uint64_t)ivalue(val);
-        } else if (ttisboolean(val)) {
-            u = !l_isfalse(val) ? 1u : 0u;
-        } else if (ttisfloat(val)) {
-            double x = fltvalue(val);
-            if (!(x >= -9223372036854775808.0 && x < 9223372036854775808.0)) {
-                return 0;
-            }
-            u = (uint64_t)(int64_t)x;
-        } else {
-            return 0;
-        }
-        switch (bt->size) {
-        case 1: {
-            uint8_t v = (uint8_t)u;
-            memcpy(addr, &v, sizeof v);
-            return 1;
-        }
-        case 2: {
-            uint16_t v = (uint16_t)u;
-            memcpy(addr, &v, sizeof v);
-            return 1;
-        }
-        case 4: {
-            uint32_t v = (uint32_t)u;
-            memcpy(addr, &v, sizeof v);
-            return 1;
-        }
-        case 8:
-            memcpy(addr, &u, sizeof u);
-            return 1;
-        default:
-            return 0;
-        }
-    }
-    case CT_FLOAT: {
-        double d;
-        if (ttisfloat(val)) {
-            d = fltvalue(val);
-        } else if (ttisinteger(val)) {
-            d = (double)ivalue(val);
-        } else {
-            return 0;
-        }
-        if (bt->size == 4) {
-            float f = (float)d;
-            memcpy(addr, &f, sizeof f);
-            return 1;
-        }
-        if (bt->size == 8) {
-            memcpy(addr, &d, sizeof d);
-            return 1;
-        }
-        return 0;
-    }
-    case CT_BOOL:
-        if (bt->size == 1) {
-            unsigned char b;
-            if (ttisboolean(val)) {
-                b = !l_isfalse(val) ? 1u : 0u;
-            } else if (ttisinteger(val)) {
-                b = ivalue(val) != 0 ? 1u : 0u;
-            } else if (ttisfloat(val)) {
-                b = fltvalue(val) != 0.0 ? 1u : 0u;
-            } else {
-                return 0;
-            }
-            memcpy(addr, &b, sizeof b);
-            return 1;
-        }
-        return 0;
-    default:
-        return 0;
-    }
-}
-
+/* The scalar kind of a C type, which also names the code compiled for it,
+ * or TMJ_CD_NONE for anything that is not a plain integer, enum, float,
+ * double or bool. */
 static uint8_t cdata_kind(const CType *bt) {
     switch (bt->kind) {
     case CT_INT:
@@ -266,6 +122,110 @@ static uint8_t cdata_kind(const CType *bt) {
     default:
         return TMJ_CD_NONE;
     }
+}
+
+/* Reads the scalar at addr as tmf_push would. x86-64 is little-endian, so
+ * copying bt->size bytes into u gives the value in its low bytes. */
+static int cdata_read_scalar(const CType *bt, const void *addr, TValue *dst) {
+    uint8_t kind = cdata_kind(bt);
+    uint64_t u = 0;
+
+    if (kind == TMJ_CD_NONE) {
+        return 0;
+    }
+    memcpy(&u, addr, bt->size);
+    switch (kind) {
+    case TMJ_CD_I8:
+        setivalue(dst, (int8_t)u);
+        break;
+    case TMJ_CD_I16:
+        setivalue(dst, (int16_t)u);
+        break;
+    case TMJ_CD_I32:
+        setivalue(dst, (int32_t)u);
+        break;
+    case TMJ_CD_F32: {
+        float f;
+        memcpy(&f, &u, sizeof f);
+        setfltvalue(dst, (lua_Number)f);
+        break;
+    }
+    case TMJ_CD_F64: {
+        double d;
+        memcpy(&d, &u, sizeof d);
+        setfltvalue(dst, (lua_Number)d);
+        break;
+    }
+    case TMJ_CD_BOOL:
+        if (u != 0) {
+            setbtvalue(dst);
+        } else {
+            setbfvalue(dst);
+        }
+        break;
+    default:   /* U8, U16, U32 and I64 */
+        setivalue(dst, (lua_Integer)u);
+        break;
+    }
+    return 1;
+}
+
+/* Writes val at addr as tmf_store would, or returns 0 for any value whose
+ * conversion is not this simple, which the general path then raises. */
+static int cdata_write_scalar(const CType *bt, void *addr, const TValue *val) {
+    uint8_t kind = cdata_kind(bt);
+    uint64_t u;
+
+    if (kind == TMJ_CD_F32 || kind == TMJ_CD_F64) {
+        double d;
+        if (ttisfloat(val)) {
+            d = fltvalue(val);
+        } else if (ttisinteger(val)) {
+            d = (double)ivalue(val);
+        } else {
+            return 0;
+        }
+        if (kind == TMJ_CD_F32) {
+            float f = (float)d;
+            memcpy(addr, &f, sizeof f);
+        } else {
+            memcpy(addr, &d, sizeof d);
+        }
+        return 1;
+    }
+    if (kind == TMJ_CD_BOOL) {
+        unsigned char b;
+        if (ttisboolean(val)) {
+            b = !l_isfalse(val);
+        } else if (ttisinteger(val)) {
+            b = ivalue(val) != 0;
+        } else if (ttisfloat(val)) {
+            b = fltvalue(val) != 0.0;
+        } else {
+            return 0;
+        }
+        memcpy(addr, &b, sizeof b);
+        return 1;
+    }
+    if (kind == TMJ_CD_NONE) {
+        return 0;
+    }
+    /* An integer or enum: store the low bt->size bytes. */
+    if (ttisinteger(val)) {
+        u = (uint64_t)ivalue(val);
+    } else if (ttisboolean(val)) {
+        u = !l_isfalse(val) ? 1u : 0u;
+    } else if (ttisfloat(val)) {
+        double x = fltvalue(val);
+        if (!(x >= -9223372036854775808.0 && x < 9223372036854775808.0)) {
+            return 0;
+        }
+        u = (uint64_t)(int64_t)x;
+    } else {
+        return 0;
+    }
+    memcpy(addr, &u, bt->size);
+    return 1;
 }
 
 static void note_cdata(TmjCell *cell, const Udata *u, const CData *cd,
@@ -291,12 +251,7 @@ static int cdata_resolve_member(const CData *cd, const TString *ts, int write,
                                 size_t *out_off, int *out_isptr) {
     const CType *t = cd->type;
     const CType *target;
-    const CType *bt;
-    const TmfFieldCache *fc;
-    const char *name;
-    size_t h, h2;
-    const CType *ft;
-    size_t off;
+    const TmfFieldCacheEntry *e;
     void *base;
     int isptr = 0;
 
@@ -314,30 +269,13 @@ static int cdata_resolve_member(const CData *cd, const TString *ts, int write,
     if (base == NULL) {
         return 0;
     }
-    bt = tmf_base(target);
-    fc = bt->fcache;
-    if (fc == NULL) {
+    e = tmf_fcache_find(tmf_base(target)->fcache, getshrstr(ts));
+    if (e == NULL || (write && (target->isconst || e->type->isconst))) {
         return 0;
     }
-    name = getshrstr(ts);
-    h = (((uintptr_t)name >> 5) ^ ((uintptr_t)name >> 12)) &
-        (TMF_FCACHE_SIZE - 1);
-    h2 = (h + 1) & (TMF_FCACHE_SIZE - 1);
-    if (fc->entries[h].key == name) {
-        ft = fc->entries[h].type;
-        off = fc->entries[h].offset;
-    } else if (fc->entries[h2].key == name) {
-        ft = fc->entries[h2].type;
-        off = fc->entries[h2].offset;
-    } else {
-        return 0;
-    }
-    if (write && (target->isconst || ft->isconst)) {
-        return 0;
-    }
-    *out_bt = tmf_base(ft);
-    *out_addr = (char *)base + off;
-    *out_off = off;
+    *out_bt = tmf_base(e->type);
+    *out_addr = (char *)base + e->offset;
+    *out_off = e->offset;
     *out_isptr = isptr;
     return 1;
 }
@@ -933,53 +871,39 @@ static int fastcall(lua_State *L, StkId ra, int nargs) {
     return fastbit(f, ra, nargs);
 }
 
-static int ffi_int_size_ok(size_t sz) {
-    return sz == 1 || sz == 2 || sz == 4 || sz == 8;
+/* An integer, enum or bool that a C call passes or returns in a general
+ * register, extended to 64 bits by the call stub. */
+static int ffi_gpr_scalar(const CType *bt) {
+    uint8_t kind = cdata_kind(bt);
+    return kind != TMJ_CD_NONE && kind != TMJ_CD_F32 && kind != TMJ_CD_F64;
 }
 
+/* Whether tmj_buildffistub can make a stub for function type bft: at most
+ * six arguments, each such a scalar or a pointer to anything but a
+ * function, and such a scalar, a pointer or void as the result. */
 static int ffi_eligible(const CType *bft) {
     const CType *rt;
     int idx;
 
-    if (bft == NULL || bft->kind != CT_FUNC || bft->isvararg ||
-        bft->nfields < 0 || bft->nfields > 6) {
+    if (bft->kind != CT_FUNC || bft->isvararg || bft->nfields < 0 ||
+        bft->nfields > 6 || bft->elem == NULL) {
         return 0;
     }
-    rt = bft->elem != NULL ? tmf_base(bft->elem) : NULL;
-    if (rt == NULL) {
-        return 0;
-    }
-    if (rt->kind == CT_INT || rt->kind == CT_ENUM) {
-        if (!ffi_int_size_ok(rt->size)) {
-            return 0;
-        }
-    } else if (rt->kind == CT_BOOL) {
-        if (rt->size != 1) {
-            return 0;
-        }
-    } else if (rt->kind != CT_VOID && rt->kind != CT_PTR) {
+    rt = tmf_base(bft->elem);
+    if (rt->kind != CT_VOID && rt->kind != CT_PTR && !ffi_gpr_scalar(rt)) {
         return 0;
     }
     for (idx = 0; idx < bft->nfields; idx++) {
         const CType *pt = bft->fields[idx].type;
-        const CType *bt = pt != NULL ? tmf_base(pt) : NULL;
 
-        if (bt == NULL) {
+        if (pt == NULL) {
             return 0;
         }
-        if (bt->kind == CT_INT || bt->kind == CT_ENUM) {
-            if (!ffi_int_size_ok(bt->size)) {
-                return 0;
-            }
-        } else if (bt->kind == CT_BOOL) {
-            if (bt->size != 1) {
-                return 0;
-            }
-        } else if (bt->kind == CT_PTR) {
+        if (pt->kind == CT_PTR) {
             if (pt->elem == NULL || pt->elem->kind == CT_FUNC) {
                 return 0;
             }
-        } else {
+        } else if (!ffi_gpr_scalar(tmf_base(pt))) {
             return 0;
         }
     }
@@ -1145,10 +1069,17 @@ static int fastffi(lua_State *L, const Instruction *pc, StkId ra,
     st->pending = oldpending;
     st->running = oldrunning;
     if (l_unlikely(pending != TMF_NOERROR)) {
+        /* Raise what tmf_callfun_st would. Its luaL_error runs in the C
+         * function's frame, which has no line, so the message carries no
+         * position; luaL_error here would add this Lua function's. The
+         * check above left more than LUA_MINSTACK free slots. */
         if (pending == TMF_ERRORONTOP) {
             lua_error(L);
         }
-        luaL_error(L, "stack overflow in callback");
+        setsvalue2s(L, L->top.p,
+                    luaS_newliteral(L, "stack overflow in callback"));
+        L->top.p++;
+        luaG_errormsg(L);
     }
     /* A callback may have moved the Lua stack; recompute ra. */
     ci = L->ci;

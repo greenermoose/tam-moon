@@ -1841,7 +1841,7 @@ int tmj_buildstubs(TmjState *J) {
     |  pop rbp
     |  ret
     if (dasm_link(Dst, &size) != DASM_S_OK ||
-        (mc = tmj_malloc(J, size, &arena)) == NULL) {
+        (mc = tmj_mallocperm(J, size, &arena)) == NULL) {
         dasm_free(Dst);
         return -1;
     }
@@ -1948,16 +1948,15 @@ TmfStubFn tmj_buildffistub(TmjState *J, const CType *ft) {
         |  ret
     }
     if (dasm_link(Dst, &size) == DASM_S_OK) {
-        uint8_t *mc = tmj_malloc(J, size, &arena);
+        /* Kept until the state closes, since the type that caches it is. */
+        uint8_t *mc = tmj_mallocperm(J, size, &arena);
         if (mc != NULL) {
             int ok = dasm_encode(Dst, mc) == DASM_S_OK;
             if (tmj_mcommit(arena) != 0) {
-                abort();   /* other functions' code is in there too */
+                abort();   /* other stubs are in there too */
             }
             if (ok) {
                 memcpy(&stub, &mc, sizeof stub);
-            } else {
-                tmj_mfree(arena);
             }
         }
     }
