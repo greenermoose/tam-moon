@@ -12,8 +12,8 @@ STATE
   $HOME/.local/lib/lua/5.5/?.so cpath fallback) and updated README to
   note the tam-idol 1.8.1 standard (no src/ or VERSION changes).
 
-  Tamlinux 0.8.6 is in Test with tam-moon 0.8.0 and the stock Lua
-  modules for ffi and bit. Tamlinux 0.8.5 in Run predates this pin.
+  Tamlinux 0.8.7 is in Run with tam-moon 0.8.0 and the stock Lua
+  modules for ffi and bit.
   Write one Lua 5.5 script and select
   lua or tam-moon in the caller. W24 added stock Lua modules for ffi
   and bit, matching FFI tests and tools/compare-script (see README).
@@ -101,8 +101,8 @@ BENCHMARKS
 
 WAITING FOR FRED
 
-  Normal-use feedback on 0.8.0 in Tamlinux 0.8.6 and Fred's decision
-  on the next phase or stage move.
+  Normal-use feedback on 0.8.0 in Tamlinux 0.8.7 (Run) and Fred's
+  decision on the next phase or stage move.
 
 
 WATCH OUT
