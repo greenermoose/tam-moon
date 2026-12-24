@@ -9,7 +9,7 @@
 ** the library, the function's type and its address. Calling it, and
 ** calling a function pointer cdata through __call in cdata.c, both
 ** reach tmf_callfun below, which sorts the arguments into a TmfCall
-** by the rules in x64.h and converts the result with tmf_push. Every
+** by the rules in call.h and converts the result with tmf_push. Every
 ** argument is converted, with tmf_store, before the call, and no
 ** argument conversion owns malloc memory, so an error raised while
 ** converting cannot leak. Strings stay on the Lua stack for the whole
@@ -24,7 +24,7 @@
 #include <string.h>
 
 #include "ffi/ctype.h"
-#include "ffi/x64.h"
+#include "ffi/call.h"
 #include "lauxlib.h"
 #include "lua.h"
 #include "lualib.h"
@@ -84,7 +84,8 @@ static const TmfCallPlan *tmf_build_callplan(TmfState *st, const CType *ft) {
             ngpr++;
         }
     }
-    if ((ngpr > 6 ? ngpr - 6 : 0) + (nfpr > 8 ? nfpr - 8 : 0) > 64) {
+    if ((ngpr > TMF_NGPR ? ngpr - TMF_NGPR : 0) +
+        (nfpr > TMF_NFPR ? nfpr - TMF_NFPR : 0) > 64) {
         return NULL;
     }
     plan = tmf_arena(st, sizeof(TmfCallPlan), 16);
@@ -105,11 +106,11 @@ static const TmfCallPlan *tmf_build_callplan(TmfState *st, const CType *ft) {
         args[i].sext = (bt->kind == CT_INT || bt->kind == CT_ENUM) &&
                        bt->size < 8 && !bt->isunsigned ? (uint8_t)bt->size
                                                        : 0;
-        if (pt->kind == CT_FLOAT && nfpr < 8) {
+        if (pt->kind == CT_FLOAT && nfpr < TMF_NFPR) {
             args[i].where = TMF_ARG_FPR;
             args[i].slot = (uint8_t)nfpr++;
         }
-        else if (pt->kind != CT_FLOAT && ngpr < 6) {
+        else if (pt->kind != CT_FLOAT && ngpr < TMF_NGPR) {
             args[i].where = TMF_ARG_GPR;
             args[i].slot = (uint8_t)ngpr++;
         }
@@ -167,7 +168,7 @@ static int tmf_noplan(lua_State *L, const CType *ft, int first) {
         return luaL_error(L, "returning '%s' by value is not supported", tn);
     }
     if (rt != NULL && rt->kind == CT_FLOAT && rt->size > 8) {
-        /* It would come back in an x87 register we never pop. */
+        /* TmfCall has no room for it. */
         return luaL_error(L, "returning 'long double' is not supported");
     }
     for (i = 0; i < ft->nfields; i++) {
@@ -180,7 +181,8 @@ static int tmf_noplan(lua_State *L, const CType *ft, int first) {
                               tn);
         }
         tmf_store(L, pt, &slot, first + i, 0);
-        if (pt->kind == CT_FLOAT ? nfpr++ >= 8 : ngpr++ >= 6) {
+        if (pt->kind == CT_FLOAT ? nfpr++ >= TMF_NFPR
+                                 : ngpr++ >= TMF_NGPR) {
             if (nstack++ >= 64) {
                 return luaL_error(L, "too many arguments for function call");
             }
@@ -229,7 +231,7 @@ static int tmf_pack_varargs(lua_State *L, TmfCall *c, uint64_t *stack,
                                  "argument", lua_typename(L, ty));
         }
         if (isfloat) {
-            if (*nfpr < 8) {
+            if (*nfpr < TMF_NFPR) {
                 c->fpr[(*nfpr)++] = slot;
             }
             else {
@@ -240,7 +242,7 @@ static int tmf_pack_varargs(lua_State *L, TmfCall *c, uint64_t *stack,
                 stack[(*nstack)++] = slot;
             }
         }
-        else if (*ngpr < 6) {
+        else if (*ngpr < TMF_NGPR) {
             c->gpr[(*ngpr)++] = slot;
         }
         else {
@@ -329,7 +331,7 @@ int tmf_callfun_st(lua_State *L, TmfState *st, const CType *ft, void *fn,
     if (plan->retkind == TMF_RET_VOID) {
         return 0;
     }
-    tmf_push(L, rt, plan->retkind == TMF_RET_FPR ? &c.xmm0 : &c.rax, 0);
+    tmf_push(L, rt, plan->retkind == TMF_RET_FPR ? &c.rfloat : &c.rint, 0);
     return 1;
 }
 
@@ -753,7 +755,11 @@ int tmf_openffi(lua_State *L) {
     idx = lua_gettop(L);
     lua_pushstring(L, "Linux");
     lua_setfield(L, idx, "os");
+#if defined(__aarch64__)
+    lua_pushstring(L, "arm64");
+#else
     lua_pushstring(L, "x64");
+#endif
     lua_setfield(L, idx, "arch");
     tmf_newlib(L, st, NULL);
     lua_setfield(L, idx, "C");

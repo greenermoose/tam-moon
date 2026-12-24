@@ -10,6 +10,10 @@ tam-moon adds an x86-64 just-in-time compiler to Lua 5.5.1. The Lua
 interpreter executes code the compiler does not handle. Compilation
 takes time, so plain Lua can win, especially on short tasks.
 
+On ARM64 Linux, tam-moon runs without the compiler. The ffi and bit
+modules work there with both runners. Plain char is unsigned there, as
+it is in C on that processor.
+
 Tamlinux is retiring LuaJIT. Moving a Lua 5.1 script to Lua 5.5 may
 require a one-time port. Use Lua 5.5 syntax and libraries. For scripts
 that need C calls or the bit library, both runners can use the same

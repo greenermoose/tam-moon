@@ -4,8 +4,8 @@ Write one Lua 5.5 script and run it unchanged under stock `lua` or
 `tam-moon`. Retire LuaJIT dependencies. Choose the faster correct
 runner for each script on representative workloads.
 
-- **Current version:** `0.8.0` (branch `dev`)
-- **Progress:** 8 of 8 phases done.
+- **Current version:** `0.9.0` (branch `dev`)
+- **Progress:** 9 of 9 phases done.
 - **Versioning:** each phase ends at a minor version; patch versions are
   fixes and steps inside a phase.
 
@@ -21,6 +21,7 @@ runner for each script on representative workloads.
 | **PH06** | 0.6.0 | Compare unchanged Lua 5.5 scripts with both runners | [P06-migration-pilot.md](plans/P06-migration-pilot.md) | Done (2026-12-16) |
 | **PH07** | 0.7.0 | Prove compatibility, installation and a real speedup | [P10-runner-acceptance.md](plans/P10-runner-acceptance.md) | Done (2026-12-16) |
 | **PH08** | 0.7.1–0.8.0 | Speed up FFI calls and cdata access | [P09-ffi-speed.md](plans/P09-ffi-speed.md) | Done (2026-12-18) |
+| **PH09** | 0.9.0 | Run on ARM64 without the JIT, with the `ffi` and `bit` modules | None | Done (2026-12-24) |
 
 ## Decided
 

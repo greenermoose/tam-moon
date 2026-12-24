@@ -1,0 +1,42 @@
+W37 FFI ON ARM64
+
+Date: 2026-12-24
+AI harness: Claude Code 2.1.358
+AI model: claude-opus-5-6
+Commits: the commit adding this record
+
+GUIDANCE
+
+  Fred (excerpt), on the plan for the tam-zest browser demo: "Step 5
+  includes the ARM64 ffi port in tam-moon". Then: "Start the plan".
+
+DONE
+
+  - src/ffi/arm64.c makes C calls and takes callbacks on ARM64 Linux.
+    x64.h became call.h, which both processors share. ARM64 passes eight
+    integers in registers and x86-64 six (TMF_NGPR).
+  - Plain char follows the processor's C, so it is unsigned on ARM64.
+  - ffi.arch is "arm64" there.
+  - tests/ffi/x64.c became call.c and now fills the registers of both.
+
+FAILED
+
+  Nothing.
+
+VERIFIED
+
+  - x86-64: make test and make sanitize.
+  - ARM64: the call test and all 17 files of tests/ffi/run.sh, with lua
+    5.5 and with tam-moon, in unkernel's Alpine 3.24 guest. The objects
+    were compiled on x86-64 with clang and linked in the guest.
+  - ARM64: 24 files of the official Lua tests, each run by itself with
+    _port=true. literals.lua fails there with stock lua too, because
+    Alpine's C library accepts any locale name. main.lua's -E test
+    expects a readline library, which the guest lacks. files.lua and the
+    large-memory tests were not run.
+  - Not run on a real ARM64 computer.
+
+HANDOFF
+
+  Scripts that declare system structs such as struct stat need a version
+  for each processor. Nothing in this repository does.

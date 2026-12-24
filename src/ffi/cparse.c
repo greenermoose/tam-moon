@@ -7,6 +7,7 @@
 */
 
 #include <stdint.h>
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -1411,6 +1412,8 @@ static CType *build_scalar(Parser *p, const TypeWords *w) {
     t->isunsigned = w->funsigned;
     if (w->fchar) {
         t->size = 1;
+        /* Plain char is unsigned on ARM64, as in its C. */
+        t->isunsigned = w->funsigned || (CHAR_MIN == 0 && !w->fsigned);
     }
     else if (w->fshort) {
         t->size = 2;

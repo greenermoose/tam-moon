@@ -12,7 +12,7 @@ how the code works.
 | Values | `src/ffi/cdata.c` | cdata, conversions, `new`, `cast` |
 | Calls | `src/ffi/ffi.c` | libraries, the call itself, `errno` |
 | Callbacks | `src/ffi/callback.c` | Lua functions called from C, `ffi.gc` |
-| Entry points | `src/ffi/x64.c`, `x64.h` | any C call, 32 callback slots |
+| Entry points | `src/ffi/call.h`, `x64.c`, `arm64.c` | any C call, 32 callback slots |
 | `bit` | `src/ffi/bit.c` | 32-bit integer operations |
 
 ## Types
@@ -42,6 +42,10 @@ halfway through a declaration cannot leak.
 
 Layout follows the x86-64 System V ABI: each member at the next
 multiple of its alignment, with `packed` and `aligned(n)` honoured.
+ARM64 Linux lays out the supported types the same way, but plain `char`
+is unsigned there. Many system structs, such as `struct stat`, and some
+`open` flags differ between the two, so a script that declares them
+needs a version for each (`ffi.arch` is `x64` or `arm64`).
 `tmf_layout` in `ctype.c` computes sizes and offsets; a plain
 struct definition with no declarator may also end at the end of the
 `cdef` text, as LuaJIT allows.
@@ -78,8 +82,8 @@ register and stack placement is computed once per function type
 value, `long double`, more than 64 stack words) raises its error from
 `tmf_noplan`. Each argument is converted with `tmf_store`
 into only the active 8-byte slots of `TmfCall` by the ABI rules in
-`x64.h`: integers and pointers in registers or stack words, `float`
-and `double` in fp registers. No code is generated inside `src/ffi/`; `tmf_call` in `x64.c` makes any
+`call.h`: integers and pointers in registers or stack words, `float`
+and `double` in fp registers. No code is generated inside `src/ffi/`; `tmf_call` in `x64.c` or `arm64.c` makes any
 call from a filled `TmfCall`, keeping `build/lua55/ffi.so` independent
 of `src/jit/`. Under `tam-moon`, the JIT adds inline scalar cdata
 member/element access and per-type compiled call stubs for eligible
@@ -93,7 +97,7 @@ call, so pointers to them stay valid.
 ## Callbacks
 
 Storing a Lua function into a function pointer takes one of the 32
-callback slots in `src/ffi/x64.h`. The slot records the function's
+callback slots in `src/ffi/call.h`. The slot records the function's
 C type and anchors the function in the owning state's registry, so
 the C pointer stays callable after the Lua value that created it is
 gone. Storing the same function as the same type again gives the same

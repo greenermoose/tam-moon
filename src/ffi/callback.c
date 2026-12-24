@@ -1,6 +1,6 @@
 /*
 ** Calls from C into Lua. Storing a Lua function into a function
-** pointer takes one of the 32 callback slots from x64.h, records the
+** pointer takes one of the 32 callback slots from call.h, records the
 ** function's type there and anchors the function in the owning
 ** state's registry, so the C pointer stays callable. A slot is never
 ** freed while its state lives, because C may keep the pointer after
@@ -23,7 +23,7 @@
 #include <string.h>
 
 #include "ffi/ctype.h"
-#include "ffi/x64.h"
+#include "ffi/call.h"
 #include "lauxlib.h"
 #include "lua.h"
 
@@ -99,7 +99,7 @@ typedef struct TmfRun {
     const TmfSlot *slot;
     const TmfCallbackFrame *frame;
     uint64_t result;
-    int isfloat;           /* the result belongs in xmm0 */
+    int isfloat;           /* the result belongs in rfloat */
 } TmfRun;
 
 /* Raises an error for a type a callback cannot take or return. */
@@ -137,16 +137,16 @@ static int tmf_runcallback(lua_State *L) {
     luaL_checkstack(L, nf + LUA_MINSTACK, "too many callback arguments");
     lua_rawgeti(L, LUA_REGISTRYINDEX, r->slot->ref);
     /* Arguments arrive by the same rules tmf_callfun places them:
-    ** integers and pointers in gpr[0..5], floats in fpr[0..7], the
-    ** rest on the stack in order. */
+    ** integers and pointers in gpr, floats in fpr, the rest on the
+    ** stack in order. */
     for (i = 0; i < nf; i++) {
         const CType *pt = ft->fields[i].type;
         uint64_t v;
         if (tmf_base(pt)->kind == CT_FLOAT) {
-            v = nfpr < 8 ? frame->fpr[nfpr++] : frame->stack[nstack++];
+            v = nfpr < TMF_NFPR ? frame->fpr[nfpr++] : frame->stack[nstack++];
         }
         else {
-            v = ngpr < 6 ? frame->gpr[ngpr++] : frame->stack[nstack++];
+            v = ngpr < TMF_NGPR ? frame->gpr[ngpr++] : frame->stack[nstack++];
         }
         tmf_push(L, pt, &v, 0);
     }
@@ -175,8 +175,8 @@ void tmf_callback(int slot, TmfCallbackFrame *frame) {
     lua_State *L;
     TmfRun r;
 
-    frame->rax = 0;
-    frame->xmm0 = 0;
+    frame->rint = 0;
+    frame->rfloat = 0;
     if (slot < 0 || slot >= TMF_NCALLBACKS ||
         tmf_slots[slot].state == NULL) {
         return;
@@ -202,10 +202,10 @@ void tmf_callback(int slot, TmfCallbackFrame *frame) {
     lua_pushlightuserdata(L, &r);
     if (lua_pcall(L, 1, 0, 0) == LUA_OK) {
         if (r.isfloat) {
-            frame->xmm0 = r.result;
+            frame->rfloat = r.result;
         }
         else {
-            frame->rax = r.result;
+            frame->rint = r.result;
         }
     }
     else if (st->running == NULL) {

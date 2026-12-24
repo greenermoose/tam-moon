@@ -1,10 +1,10 @@
-/* Entering and leaving C functions by hand. x64.h has the contract. */
-
-#if defined(__x86_64__) && defined(__linux__)
+/* Entering and leaving C functions by hand on x86-64. call.h has the contract. */
 
 #include <stddef.h>
 
-#include "ffi/x64.h"
+#include "ffi/call.h"
+
+#if defined(__x86_64__) && defined(__linux__)
 
 /* The assembly below uses these offsets. */
 _Static_assert(offsetof(TmfCall, fpr) == 48, "TmfCall.fpr");
@@ -12,11 +12,11 @@ _Static_assert(offsetof(TmfCall, stack) == 112, "TmfCall.stack");
 _Static_assert(offsetof(TmfCall, fn) == 120, "TmfCall.fn");
 _Static_assert(offsetof(TmfCall, nstack) == 128, "TmfCall.nstack");
 _Static_assert(offsetof(TmfCall, nfpr) == 132, "TmfCall.nfpr");
-_Static_assert(offsetof(TmfCall, rax) == 136, "TmfCall.rax");
-_Static_assert(offsetof(TmfCall, xmm0) == 152, "TmfCall.xmm0");
+_Static_assert(offsetof(TmfCall, rint) == 136, "TmfCall.rint");
+_Static_assert(offsetof(TmfCall, rfloat) == 144, "TmfCall.rfloat");
 _Static_assert(offsetof(TmfCallbackFrame, stack) == 112, "Frame.stack");
-_Static_assert(offsetof(TmfCallbackFrame, rax) == 120, "Frame.rax");
-_Static_assert(offsetof(TmfCallbackFrame, xmm0) == 128, "Frame.xmm0");
+_Static_assert(offsetof(TmfCallbackFrame, rint) == 120, "Frame.rint");
+_Static_assert(offsetof(TmfCallbackFrame, rfloat) == 128, "Frame.rfloat");
 _Static_assert(sizeof(TmfCallbackFrame) == 144, "Frame");
 _Static_assert(TMF_NCALLBACKS == 32, "the .rept count below");
 
@@ -62,9 +62,7 @@ __asm__(
     "  movq 40(%rbx), %r9\n"
     "  call *120(%rbx)\n"
     "  movq %rax, 136(%rbx)\n"
-    "  movq %rdx, 144(%rbx)\n"
-    "  movsd %xmm0, 152(%rbx)\n"
-    "  movsd %xmm1, 160(%rbx)\n"
+    "  movsd %xmm0, 144(%rbx)\n"
     "  leaq -16(%rbp), %rsp\n"
     "  popq %rbx\n"
     "  popq %rbx\n"

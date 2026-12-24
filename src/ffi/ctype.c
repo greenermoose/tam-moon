@@ -1,5 +1,6 @@
 /* C types: the arena they live in, their layout, and their names. */
 
+#include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -341,7 +342,8 @@ size_t tmf_typename(char *buf, size_t sz, const CType *t) {
         break;
     case CT_INT:
         if (t->size == 1) {
-            tmn_puts(&n, t->isunsigned ? "unsigned char" : "char");
+            tmn_puts(&n, t->isunsigned == (CHAR_MIN == 0) ? "char"
+                     : t->isunsigned ? "unsigned char" : "signed char");
         }
         else if (t->size == 2) {
             tmn_puts(&n, t->isunsigned ? "unsigned short" : "short");
@@ -414,7 +416,8 @@ size_t tmf_typename(char *buf, size_t sz, const CType *t) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Layout: x86-64 System V. Sizes are checked before multiplying. */
+/* Layout: x86-64 System V, which ARM64 Linux shares for the types
+** supported here. Sizes are checked before multiplying. */
 
 static int tmf_toobig(char *err, size_t errsz, const CType *t) {
     char tmp[160];

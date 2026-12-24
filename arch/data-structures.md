@@ -22,7 +22,7 @@ Lua's own structures are unchanged except for the fields named here.
 - **`CData`** (`src/ffi/cdata.c`): a cdata's type and the address of
   its storage. Owned storage follows the header; a reference keeps
   its parent in user value 1.
-- **`TmfCall`**, **`TmfCallbackFrame`** (`src/ffi/x64.h`): arguments
+- **`TmfCall`**, **`TmfCallbackFrame`** (`src/ffi/call.h`): arguments
   sorted into registers and stack words for one call, and the frame
   a callback receives.
 - **Registry name tables** (`ctype.h`): `tmf.types`, `tmf.tags`,

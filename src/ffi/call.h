@@ -1,13 +1,15 @@
-#ifndef TMF_X64_H
-#define TMF_X64_H
+#ifndef TMF_CALL_H
+#define TMF_CALL_H
 
 /*
  * Calling C functions, and being called by them, with arguments whose
- * number and types are only known at run time. x86-64 System V only.
+ * number and types are only known at run time. x64.c implements this for
+ * x86-64 and arm64.c for ARM64, both on Linux.
  *
  * Nothing here knows about Lua or C types. The caller sorts arguments into
- * registers and stack words by the rules of the ABI:
- *   - integers, pointers and bool: the next of gpr[0..5], else a stack word
+ * registers and stack words. The rules are the same for both processors,
+ * except for the number of integer registers, TMF_NGPR:
+ *   - integers, pointers and bool: the next gpr, else a stack word
  *   - double and float: the next of fpr[0..7], else a stack word
  *   - stack words are in argument order, 8 bytes each
  * Integers narrower than 64 bits must be sign- or zero-extended first. A
@@ -16,28 +18,35 @@
 
 #include <stdint.h>
 
+#if defined(__aarch64__)
+#define TMF_NGPR 8
+#else
+#define TMF_NGPR 6
+#endif
+#define TMF_NFPR 8
+
 typedef struct TmfCall {
-    uint64_t gpr[6];
-    uint64_t fpr[8];        /* bit patterns */
+    uint64_t gpr[TMF_NGPR];
+    uint64_t fpr[TMF_NFPR];        /* bit patterns */
     const uint64_t *stack;
     void *fn;
     uint32_t nstack;        /* words in stack */
-    uint32_t nfpr;          /* fpr in use; variadic functions need it */
-    uint64_t rax, rdx;      /* results: integers and pointers in rax */
-    uint64_t xmm0, xmm1;    /* results: double and float in xmm0 */
+    uint32_t nfpr;          /* fpr in use; variadic functions on x86-64 need it */
+    uint64_t rint;          /* the result, for integers and pointers */
+    uint64_t rfloat;        /* the result, for double and float */
 } TmfCall;
 
 void tmf_call(TmfCall *c);
 
 /* What a C function passed to a callback. Arguments are found by the same
- * rules as above. Put the result in rax or xmm0. */
+ * rules as above. Put the result in rint or rfloat. */
 typedef struct TmfCallbackFrame {
-    uint64_t gpr[6];
-    uint64_t fpr[8];
+    uint64_t gpr[TMF_NGPR];
+    uint64_t fpr[TMF_NFPR];
     const uint64_t *stack;
-    uint64_t rax;
-    uint64_t xmm0;
-    uint64_t unused;
+    uint64_t rint;
+    uint64_t rfloat;
+    uint64_t unused;        /* keeps the stack aligned */
 } TmfCallbackFrame;
 
 #define TMF_NCALLBACKS 32

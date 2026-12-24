@@ -3,10 +3,13 @@ WHATNOW
 What tam-moon is doing now and what comes next. Read this first; revise
 it at the end of every session (work/README-work).
 
-Updated: 2026-12-18, with W36
+Updated: 2026-12-24, with W37
 
 
 STATE
+
+  0.9.0 on dev: ffi and bit work on ARM64 Linux, and tam-moon runs
+  there without its JIT (W37). The tam-zest browser demo needs this.
 
   W35 refreshed tools/make-timer.lua from tam-idol 1.8.1 (with the
   $HOME/.local/lib/lua/5.5/?.so cpath fallback) and updated README to
@@ -67,8 +70,8 @@ STATE
 
 NEXT
 
-  Nothing planned. All 8 roadmap phases are complete at 0.8.0 on dev.
-  Await Fred's direction (e.g. trying 0.8.0, stage moves, or opening
+  Nothing planned. All 9 roadmap phases are complete at 0.9.0 on dev.
+  Await Fred's direction (e.g. trying 0.9.0, stage moves, or opening
   a new phase such as Lua call/method speed from R6 finding 3).
 
 

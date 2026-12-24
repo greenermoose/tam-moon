@@ -75,9 +75,9 @@ $(B)/ffi/%.o: src/ffi/%.c Makefile VERSION
 	$(CC) $(JIT_CFLAGS) $(CPPFLAGS) -MMD -MP -c -o $@ $<
 
 # A C program that checks the call and callback code without Lua.
-$(B)/ffi/x64test: tests/ffi/x64.c src/ffi/x64.c src/ffi/x64.h Makefile
+$(B)/ffi/calltest: tests/ffi/call.c src/ffi/x64.c src/ffi/arm64.c src/ffi/call.h Makefile
 	@mkdir -p $(@D)
-	$(CC) $(JIT_CFLAGS) -Isrc -o $@ tests/ffi/x64.c src/ffi/x64.c
+	$(CC) $(JIT_CFLAGS) -Isrc -o $@ tests/ffi/call.c src/ffi/x64.c src/ffi/arm64.c
 
 # The shared library the FFI tests load through TMF_TESTLIB. It is
 # built without sanitizer flags in every mode, so the sanitizer run
@@ -134,7 +134,7 @@ _test:
 	@$(RUN_STAGE) "Official tests, JIT off" sh tests/official.sh $(B)/tam-moon off
 	@$(RUN_STAGE) "Official tests, JIT on" sh tests/official.sh $(B)/tam-moon on
 	@$(RUN_STAGE) "Official tests, JIT always" sh tests/official.sh $(B)/tam-moon always
-	+@$(RUN_STAGE) "C calls and callbacks" sh -c '$(MAKE) --no-print-directory $(B)/ffi/x64test && $(B)/ffi/x64test'
+	+@$(RUN_STAGE) "C calls and callbacks" sh -c '$(MAKE) --no-print-directory $(B)/ffi/calltest && $(B)/ffi/calltest'
 	@$(RUN_STAGE) "FFI test library" $(MAKE) --no-print-directory $(B)/ffi/testlib.so
 	@$(RUN_STAGE) "FFI" env TMF_TESTLIB=$(CURDIR)/$(B)/ffi/testlib.so sh tests/ffi/run.sh $(B)/tam-moon
 	@$(RUN_STAGE) "Habits tool" $(B)/tam-moon tests/tools/habits.lua $(B)/tam-moon
@@ -165,7 +165,7 @@ _sanitize:
 	@$(RUN_STAGE) "Assertions, JIT always" sh tests/official.sh build/check/tam-moon always
 	+@$(RUN_STAGE) "Build with sanitizers" $(MAKE) --no-print-directory B=build/san OPT="$(CHECK_OPT) -DLUAI_ASSERT" EXTRA="$(SAN)" binary
 	@$(RUN_STAGE) "Sanitizers, JIT always" sh tests/official.sh build/san/tam-moon always
-	+@$(RUN_STAGE) "Sanitizers, C calls and callbacks" sh -c '$(MAKE) --no-print-directory B=build/san OPT="$(CHECK_OPT)" EXTRA="$(SAN)" build/san/ffi/x64test && build/san/ffi/x64test'
+	+@$(RUN_STAGE) "Sanitizers, C calls and callbacks" sh -c '$(MAKE) --no-print-directory B=build/san OPT="$(CHECK_OPT)" EXTRA="$(SAN)" build/san/ffi/calltest && build/san/ffi/calltest'
 	@$(RUN_STAGE) "Sanitizers, compare JIT modes" env ASAN_OPTIONS=allocator_may_return_null=1:log_path=$(CURDIR)/build/san/asan SKIP="$(SAN_SKIP)" sh tests/compare.sh build/san/tam-moon tests/programs tests/luna
 	@$(RUN_STAGE) "FFI test library" $(MAKE) --no-print-directory build/ffi/testlib.so
 	# Bound ASan's freed-chunk quarantine so tests/ffi/r1.lua's VmRSS
