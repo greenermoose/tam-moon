@@ -8,7 +8,7 @@
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 bin=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
-work=$(dirname "$bin")/official
+work=$(dirname "$bin")/official-${2:-on} # its own copy, so modes can run together
 export TAM_MOON_JIT="${2:-on}"
 rm -rf "$work"
 mkdir -p "$work"

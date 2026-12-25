@@ -1,7 +1,8 @@
 #!/bin/sh
 # Compare unmodified stock Lua 5.5 against tam-moon (JIT off, on, always) across
 # CLI options, environment handling, package paths, native modules, portable
-# runtime tests, P06 tools/make-timer.lua, tests/programs/, and tests/luna/.
+# runtime tests and P06 tools/make-timer.lua. tests/compare.sh does the same
+# for tests/programs/ and tests/luna/.
 #
 # Usage: sh tests/compat/run.sh <tam-moon-binary>
 #
@@ -9,70 +10,7 @@
 #   LUA          Stock Lua 5.5 binary (default: lua)
 #   TMF_TESTLIB  Path to build/ffi/testlib.so
 #   TMC_NATIVELIB Directory containing native_mod.so
-#   SKIP         Space-separated tests/luna basenames to skip (matching Makefile)
-#   JOBS         Parallel workers for tests/luna comparison (default: nproc)
 set -u
-
-# Worker mode for parallel tests/luna stock-Lua comparison.
-if [ "${1:-}" = --luna-one ]; then
-    lua_bin=$2
-    tm_bin=$3
-    out=$4
-    f=$5
-    name=$(basename "$f" .lua)
-    for tag in lua tm; do
-        work="$out/$name/$tag"
-        mkdir -p "$work"
-        cp "$f" "$work/$name.lua" || exit 1
-        if [ "$tag" = lua ]; then
-            (cd "$work" && timeout "${LIMIT:-400}" "$lua_bin" "$name.lua") \
-                >"$out/$name/$tag.out" 2>"$out/$name/$tag.err" </dev/null
-            st=$?
-        else
-            (cd "$work" && TAM_MOON_JIT=on timeout "${LIMIT:-400}" "$tm_bin" "$name.lua") \
-                >"$out/$name/$tag.out" 2>"$out/$name/$tag.err" </dev/null
-            st=$?
-        fi
-        printf '%s\n' "$st" >"$out/$name/$tag.status"
-        if [ "$st" -eq 124 ]; then
-            echo "$name: out of time ($tag)"
-            echo "$name" >>"$out/bad"
-        elif [ "$st" -ge 128 ]; then
-            echo "$name: killed by signal ($tag, status $st)"
-            echo "$name" >>"$out/bad"
-        fi
-    done
-    # Normalize only exact runner path/basename prefix on diagnostic lines.
-    lua_base=$(basename "$lua_bin")
-    tm_base=$(basename "$tm_bin")
-    for tag in lua tm; do
-        if [ "$tag" = lua ]; then
-            rbin=$lua_bin
-            rbase=$lua_base
-        else
-            rbin=$tm_bin
-            rbase=$tm_base
-        fi
-        awk -v b="$rbin" -v bn="$rbase" '{
-            if (index($0, b ":") == 1) {
-                $0 = "<RUNNER>:" substr($0, length(b) + 2)
-            } else if (index($0, bn ":") == 1) {
-                $0 = "<RUNNER>:" substr($0, length(bn) + 2)
-            }
-            print
-        }' "$out/$name/$tag.err" >"$out/$name/$tag.err.norm"
-    done
-    if ! cmp -s "$out/$name/lua.status" "$out/$name/tm.status" ||
-       ! cmp -s "$out/$name/lua.out" "$out/$name/tm.out" ||
-       ! cmp -s "$out/$name/lua.err.norm" "$out/$name/tm.err.norm"; then
-        echo "$name" >>"$out/bad"
-        echo "FAIL luna/$name differs from stock lua:"
-        echo "  status: lua=$(cat "$out/$name/lua.status") tm=$(cat "$out/$name/tm.status")"
-        diff -u "$out/$name/lua.out" "$out/$name/tm.out" | head -n 10
-        diff -u "$out/$name/lua.err.norm" "$out/$name/tm.err.norm" | head -n 10
-    fi
-    exit 0
-fi
 
 if [ $# -lt 1 ]; then
     echo "usage: sh tests/compat/run.sh <tam-moon-binary>" >&2
@@ -475,61 +413,7 @@ run_make_timer_wait() {
 }
 check_case p06_make_timer_wait timer run_make_timer_wait
 
-# --- 4. Portable tests/programs/*.lua against stock Lua 5.5 ---
-# lua-fixes.lua specifically tests the 11 post-5.5.1 upstream Lua fixes (B1)
-# not yet present in unmodified Arch lua 5.5.1-1; it remains covered across all
-# JIT modes by tests/compare.sh.
-
-run_program_file() {
-    script=$4
-    (cd "$2" && "$1" "$script")
-}
-
-b1_documented=0
-for f in "$root"/tests/programs/*.lua; do
-    [ -e "$f" ] || continue
-    base=$(basename "$f" .lua)
-    if [ "$base" = "lua-fixes" ]; then
-        b1_documented=$((b1_documented + 1))
-        continue
-    fi
-    check_case "program_$base" err run_program_file "$f"
-done
-
-# --- 5. tests/luna/*.lua against stock Lua 5.5 (parallel) ---
-# Documented baseline differences against unmodified Arch lua 5.5.1-1
-# (all still verified across JIT off/on/always by tests/compare.sh):
-# - B1 post-5.5.1 upstream Lua fixes (commit f762767):
-#     818_sub_zero_after_and_or_55, 984_sub_zero_55 (-0.0 - 0)
-#     853_numeric_for, 983_for_nan_55, 1008_numeric_for_prep (NaN numeric for)
-# - Internal Proto struct size probe via collectgarbage("count") (+32 B for
-#   two Protos holding jit/hot fields):
-#     1025_gc_count_local_names
-LUNA_KNOWN_DIFF="818_sub_zero_after_and_or_55 853_numeric_for 983_for_nan_55 984_sub_zero_55 1008_numeric_for_prep 1025_gc_count_local_names"
-
-luna_out="$tmp/luna"
-mkdir -p "$luna_out"
-: >"$luna_out/bad"
-find "$root/tests/luna" -name '*.lua' -exec realpath {} + | sort >"$luna_out/all"
-cp "$luna_out/all" "$luna_out/list"
-for name in ${SKIP:-} $LUNA_KNOWN_DIFF; do
-    grep -v "/$name.lua\$" "$luna_out/list" >"$luna_out/rest" || true
-    mv "$luna_out/rest" "$luna_out/list"
-done
-luna_total=$(wc -l <"$luna_out/list")
-luna_skipped=$(($(wc -l <"$luna_out/all") - luna_total))
-
-xargs -P "${JOBS:-$(nproc)}" -I '{}' \
-    sh "$dir/run.sh" --luna-one "$lua_bin" "$tm_bin" "$luna_out" '{}' <"$luna_out/list"
-
-luna_bad=$(sort -u "$luna_out/bad" | wc -l)
-if [ "$luna_bad" -gt 0 ]; then
-    failed=$((failed + luna_bad))
-else
-    passed=$((passed + luna_total))
-fi
-
-# --- 6. tam-moon extension controls & JIT compilation proof ---
+# --- 4. tam-moon extension controls & JIT compilation proof ---
 
 ext_fail=0
 check_ext() {
@@ -578,5 +462,5 @@ else
 fi
 
 echo "compat compiled:$compiled_summary"
-echo "compat: $passed passed, $failed failed, $luna_total luna compared ($luna_skipped documented/skipped: SKIP + 5 B1 + 1 Proto-size), $b1_documented B1 program exception (lua-fixes)"
+echo "compat: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]

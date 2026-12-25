@@ -24,6 +24,10 @@ HAVE_LUA := $(shell command -v $(LUA) 2>/dev/null)
 MAKE_TIMER = $(if $(HAVE_LUA),$(LUA) -e 'package.cpath="$(CURDIR)/build/lua55/?.so;"..package.cpath' $(CURDIR)/tools/make-timer.lua,)
 RUN_SESSION = $(if $(MAKE_TIMER),$(MAKE_TIMER) session,sh -c 'shift; exec "$$@"' _)
 RUN_STAGE = $(if $(MAKE_TIMER),$(MAKE_TIMER) run,sh -c 'shift; exec "$$@"' _)
+RUN_EACH     = $(if $(MAKE_TIMER),$(MAKE_TIMER) each,sh -c 'shift; for c; do sh -c "$$c" || exit 1; done' _)
+# Build stages use every CPU, or share the jobs of an outer "make -j".
+JOBS        ?= $(shell nproc)
+PAR          = $(if $(findstring jobserver,$(MAKEFLAGS)),,-j$(JOBS))
 
 # B is the output directory, so test builds do not disturb the real one.
 B ?= build
@@ -55,7 +59,7 @@ all:
 	+@$(RUN_SESSION) "tam-moon: all" $(MAKE) --no-print-directory _all
 
 _all:
-	+@$(RUN_STAGE) "Build tam-moon" $(MAKE) --no-print-directory binary
+	+@$(RUN_STAGE) "Build tam-moon" $(MAKE) $(PAR) --no-print-directory binary
 
 include tools/lua-modules.mk
 all test sanitize bench install: modules
@@ -125,24 +129,26 @@ $(B)/host/tmj.o: src/jit/tmj.c Makefile VERSION
 
 # Takes five minutes, most of it filling a million stack slots.
 SLOW = 1012_stack_edge_errors
+LIB_ENV = LUA="$(LUA)" TMF_TESTLIB=$(CURDIR)/$(B)/ffi/testlib.so TMC_NATIVELIB=$(CURDIR)/$(B)/compat
 
 test:
 	+@$(RUN_SESSION) "tam-moon: test" $(MAKE) --no-print-directory _test
 
 _test:
-	+@$(RUN_STAGE) "Build tam-moon" $(MAKE) --no-print-directory binary
-	@$(RUN_STAGE) "Official tests, JIT off" sh tests/official.sh $(B)/tam-moon off
-	@$(RUN_STAGE) "Official tests, JIT on" sh tests/official.sh $(B)/tam-moon on
-	@$(RUN_STAGE) "Official tests, JIT always" sh tests/official.sh $(B)/tam-moon always
-	+@$(RUN_STAGE) "C calls and callbacks" sh -c '$(MAKE) --no-print-directory $(B)/ffi/calltest && $(B)/ffi/calltest'
-	@$(RUN_STAGE) "FFI test library" $(MAKE) --no-print-directory $(B)/ffi/testlib.so
-	@$(RUN_STAGE) "FFI" env TMF_TESTLIB=$(CURDIR)/$(B)/ffi/testlib.so sh tests/ffi/run.sh $(B)/tam-moon
-	@$(RUN_STAGE) "Habits tool" $(B)/tam-moon tests/tools/habits.lua $(B)/tam-moon
-	@$(RUN_STAGE) "Script comparison" sh tests/tools/compare-script.sh
-	@$(RUN_STAGE) "Compat native module" $(MAKE) --no-print-directory $(B)/compat/native_mod.so
-	@$(RUN_STAGE) "Stock Lua compatibility" env LUA="$(LUA)" TMF_TESTLIB=$(CURDIR)/$(B)/ffi/testlib.so TMC_NATIVELIB=$(CURDIR)/$(B)/compat SKIP="$(SLOW)" sh tests/compat/run.sh $(B)/tam-moon
-	@$(RUN_STAGE) "Staged install and uninstall" env LUA="$(LUA)" TMF_TESTLIB=$(CURDIR)/$(B)/ffi/testlib.so TMC_NATIVELIB=$(CURDIR)/$(B)/compat sh tests/install/run.sh
-	@$(RUN_STAGE) "Compare JIT modes" env SKIP=$(SLOW) sh tests/compare.sh $(B)/tam-moon tests/programs tests/luna
+	+@$(RUN_STAGE) "Build tam-moon" $(MAKE) $(PAR) --no-print-directory binary
+	+@$(RUN_STAGE) "Build test helpers" $(MAKE) $(PAR) --no-print-directory $(B)/ffi/calltest $(B)/ffi/testlib.so $(B)/compat/native_mod.so
+	@$(RUN_STAGE) "Stock Lua modules" $(MAKE) --no-print-directory -f tools/lua-modules.mk modules
+	@$(LIB_ENV) $(RUN_EACH) "Checks" \
+		"sh tests/official.sh $(B)/tam-moon off" \
+		"sh tests/official.sh $(B)/tam-moon on" \
+		"sh tests/official.sh $(B)/tam-moon always" \
+		$(B)/ffi/calltest \
+		"sh tests/ffi/run.sh $(B)/tam-moon" \
+		"$(B)/tam-moon tests/tools/habits.lua $(B)/tam-moon" \
+		"sh tests/tools/compare-script.sh" \
+		"sh tests/compat/run.sh $(B)/tam-moon" \
+		"sh tests/install/run.sh"
+	@$(RUN_STAGE) "Compare with stock Lua and between JIT modes" env LUA="$(LUA)" SKIP="$(SLOW)" sh tests/compare.sh $(B)/tam-moon tests/programs tests/luna
 
 # ltests.h turns on Lua's assertions and internal test library, and moves
 # the stack and collects garbage at every opportunity.
@@ -160,33 +166,32 @@ sanitize:
 	+@$(RUN_SESSION) "tam-moon: sanitize" $(MAKE) --no-print-directory _sanitize
 
 _sanitize:
-	+@$(RUN_STAGE) "Build with assertions" $(MAKE) --no-print-directory B=build/check CHECK=1 OPT="$(CHECK_OPT)" binary
-	@$(RUN_STAGE) "Assertions, JIT on" sh tests/official.sh build/check/tam-moon on
-	@$(RUN_STAGE) "Assertions, JIT always" sh tests/official.sh build/check/tam-moon always
-	+@$(RUN_STAGE) "Build with sanitizers" $(MAKE) --no-print-directory B=build/san OPT="$(CHECK_OPT) -DLUAI_ASSERT" EXTRA="$(SAN)" binary
+	+@$(RUN_STAGE) "Build with assertions" $(MAKE) $(PAR) --no-print-directory B=build/check CHECK=1 OPT="$(CHECK_OPT)" binary
+	@$(RUN_EACH) "Assertions, JIT on and always" "sh tests/official.sh build/check/tam-moon on" "sh tests/official.sh build/check/tam-moon always"
+	+@$(RUN_STAGE) "Build with sanitizers" $(MAKE) $(PAR) --no-print-directory B=build/san OPT="$(CHECK_OPT) -DLUAI_ASSERT" EXTRA="$(SAN)" binary
 	@$(RUN_STAGE) "Sanitizers, JIT always" sh tests/official.sh build/san/tam-moon always
 	+@$(RUN_STAGE) "Sanitizers, C calls and callbacks" sh -c '$(MAKE) --no-print-directory B=build/san OPT="$(CHECK_OPT)" EXTRA="$(SAN)" build/san/ffi/calltest && build/san/ffi/calltest'
-	@$(RUN_STAGE) "Sanitizers, compare JIT modes" env ASAN_OPTIONS=allocator_may_return_null=1:log_path=$(CURDIR)/build/san/asan SKIP="$(SAN_SKIP)" sh tests/compare.sh build/san/tam-moon tests/programs tests/luna
+	@$(RUN_STAGE) "Sanitizers, compare JIT modes" env ASAN_OPTIONS=allocator_may_return_null=1:log_path=$(CURDIR)/build/san/asan LUA="$(LUA)" SKIP="$(SAN_SKIP)" sh tests/compare.sh build/san/tam-moon tests/programs tests/luna
 	@$(RUN_STAGE) "FFI test library" $(MAKE) --no-print-directory build/ffi/testlib.so
 	# Bound ASan's freed-chunk quarantine so tests/ffi/r1.lua's VmRSS
 	# leak check sees released memory instead of 100+ MB of quarantined
 	# allocations; LeakSanitizer still checks for real leaks at exit.
 	@$(RUN_STAGE) "FFI with sanitizers" env ASAN_OPTIONS=quarantine_size_mb=1:thread_local_quarantine_size_kb=256 TMF_TESTLIB=$(CURDIR)/build/ffi/testlib.so sh tests/ffi/run.sh build/san/tam-moon
 	@$(RUN_STAGE) "Compat native module" $(MAKE) --no-print-directory build/compat/native_mod.so
-	@$(RUN_STAGE) "Stock Lua compatibility with sanitizers" env LUA="$(LUA)" ASAN_OPTIONS=allocator_may_return_null=1:quarantine_size_mb=1:thread_local_quarantine_size_kb=256:log_path=$(CURDIR)/build/san/asan TMF_TESTLIB=$(CURDIR)/build/ffi/testlib.so TMC_NATIVELIB=$(CURDIR)/build/compat SKIP="$(SAN_SKIP)" sh tests/compat/run.sh build/san/tam-moon
+	@$(RUN_STAGE) "Stock Lua compatibility with sanitizers" env LUA="$(LUA)" ASAN_OPTIONS=allocator_may_return_null=1:quarantine_size_mb=1:thread_local_quarantine_size_kb=256:log_path=$(CURDIR)/build/san/asan TMF_TESTLIB=$(CURDIR)/build/ffi/testlib.so TMC_NATIVELIB=$(CURDIR)/build/compat sh tests/compat/run.sh build/san/tam-moon
 
 bench:
 	+@$(RUN_SESSION) "tam-moon: bench" $(MAKE) --no-print-directory _bench
 
 _bench:
-	+@$(RUN_STAGE) "Build tam-moon" $(MAKE) --no-print-directory binary
+	+@$(RUN_STAGE) "Build tam-moon" $(MAKE) $(PAR) --no-print-directory binary
 	@$(RUN_STAGE) "Benchmarks" $(LUA_ENV) $(B)/tam-moon tests/bench/run.lua $(B)/tam-moon $(LUA)
 
 install:
 	+@$(RUN_SESSION) "tam-moon: install" $(MAKE) --no-print-directory _install
 
 _install:
-	+@$(RUN_STAGE) "Build tam-moon" $(MAKE) --no-print-directory binary
+	+@$(RUN_STAGE) "Build tam-moon" $(MAKE) $(PAR) --no-print-directory binary
 	@$(RUN_STAGE) "Install" sh -c 'install -D -m 755 "$$1" "$$4/bin/tam-moon" && install -D -m 755 "$$2" "$$5/ffi.so" && install -D -m 755 "$$3" "$$5/bit.so"' _ "$(B)/tam-moon" "$(modules)/ffi.so" "$(modules)/bit.so" "$(DESTDIR)$(PREFIX)" "$(DESTDIR)$(LUA_CMODDIR)"
 
 uninstall:

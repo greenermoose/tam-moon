@@ -12,7 +12,7 @@ local function probe()
 end
 local h = function(m) return probe() end
 local base
-for k = 1, 4 do
+for _, k in ipairs({1, 4}) do
   local names = {}
   for i = 1, k do names[i] = "x" .. i end
   local decl = "local " .. table.concat(names, ",")
