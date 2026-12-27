@@ -4,7 +4,7 @@ Write one Lua 5.5 script and run it unchanged under stock `lua` or
 `tam-moon`. Retire LuaJIT dependencies. Choose the faster correct
 runner for each script on representative workloads.
 
-- **Current version:** `0.9.0` (branch `dev`)
+- **Current version:** `0.9.1` (branch `dev`)
 - **Progress:** 9 of 9 phases done.
 - **Versioning:** each phase ends at a minor version; patch versions are
   fixes and steps inside a phase.

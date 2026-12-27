@@ -70,11 +70,14 @@ binary: $(B)/tam-moon
 $(B)/tam-moon: $(OBJS)
 	$(CC) $(LDFLAGS) -o $@ $(OBJS) $(LIBS)
 
-$(B)/lua/%.o: src/lua/%.c Makefile VERSION
+# Only the CLI and JIT version query use TAM_MOON_VERSION.
+$(B)/lua/lua.o $(B)/jit/tmj.o $(B)/host/lua.o $(B)/host/tmj.o: VERSION
+
+$(B)/lua/%.o: src/lua/%.c Makefile
 	@mkdir -p $(@D)
 	$(CC) $(LUA_CFLAGS) $(CPPFLAGS) $(LUA_PATHS) -MMD -MP -c -o $@ $<
 
-$(B)/ffi/%.o: src/ffi/%.c Makefile VERSION
+$(B)/ffi/%.o: src/ffi/%.c Makefile
 	@mkdir -p $(@D)
 	$(CC) $(JIT_CFLAGS) $(CPPFLAGS) -MMD -MP -c -o $@ $<
 
@@ -96,7 +99,7 @@ $(B)/compat/native_mod.so: tests/compat/native_mod.c Makefile
 	@mkdir -p $(@D)
 	$(CC) $(JIT_CFLAGS) -Isrc/lua -fPIC -shared -o $@ tests/compat/native_mod.c
 
-$(B)/jit/%.o: src/jit/%.c Makefile VERSION
+$(B)/jit/%.o: src/jit/%.c Makefile
 	@mkdir -p $(@D)
 	$(CC) $(JIT_CFLAGS) $(CPPFLAGS) -MMD -MP -c -o $@ $<
 
@@ -119,11 +122,11 @@ $(B)/jit/%_x64.c: src/jit/%_x64.dasc src/jit/tmj_x64.inc $(wildcard src/dynasm/*
 $(B)/host/lua: $(HOST_OBJS)
 	$(CC) -Wl,-E -o $@ $(HOST_OBJS) $(LIBS)
 
-$(B)/host/%.o: src/lua/%.c Makefile VERSION
+$(B)/host/%.o: src/lua/%.c Makefile
 	@mkdir -p $(@D)
 	$(CC) -std=c99 -O1 -DTMJ_DISABLE -DTAM_MOON_VERSION='"$(VERSION)"' -DLUA_USE_LINUX -Isrc/lua -Isrc -MMD -MP -c -o $@ $<
 
-$(B)/host/tmj.o: src/jit/tmj.c Makefile VERSION
+$(B)/host/tmj.o: src/jit/tmj.c Makefile
 	@mkdir -p $(@D)
 	$(CC) -std=c17 -O1 -DTMJ_DISABLE -DTAM_MOON_VERSION='"$(VERSION)"' -Isrc/lua -Isrc -MMD -MP -c -o $@ $<
 
