@@ -1,4 +1,4 @@
-#!/usr/bin/env lua
+#!/usr/bin/env lua5.5
 -- Time a repeatable Lua 5.5 script under stock lua and tam-moon,
 -- including process startup.
 
@@ -237,7 +237,7 @@ function M.summarize(samples_lua, samples_moon)
         moon_median_ns = med_moon,
         wins = wins,
         pairs = pairs_count,
-        recommend = use_moon and "tam-moon" or "lua",
+        recommend = use_moon and "tam-moon" or "lua5.5",
     }
 end
 
@@ -310,7 +310,7 @@ local function main(cli_args)
 
     local build = resolve_build_dir()
     local runners = {
-        lua = os.getenv("LUA") or "lua",
+        lua = os.getenv("LUA") or "lua5.5",
         ["tam-moon"] = os.getenv("TAM_MOON") or (build .. "/tam-moon"),
     }
 

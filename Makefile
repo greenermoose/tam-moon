@@ -13,7 +13,7 @@ PREFIX ?= $(HOME)/.local
 LUA_CMODDIR ?= $(PREFIX)/lib/lua/5.5
 DESTDIR ?=
 CC ?= cc
-LUA ?= lua
+LUA ?= lua5.5
 TIMING ?= 1
 export TIMING
 

@@ -209,7 +209,7 @@ inner()
 LUA
 
 cat >"$fx/shebang.lua" <<'LUA'
-#!/usr/bin/env lua
+#!/usr/bin/env lua5.5
 local line = debug.getinfo(1, "l").currentline
 print("shebang", line, arg[1], arg[2])
 LUA
