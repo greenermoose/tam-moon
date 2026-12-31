@@ -237,7 +237,7 @@ function M.summarize(samples_lua, samples_moon)
         moon_median_ns = med_moon,
         wins = wins,
         pairs = pairs_count,
-        recommend = use_moon and "tam-moon" or "lua5.5",
+        recommend = use_moon and "tam-moon" or "lua",
     }
 end
 
